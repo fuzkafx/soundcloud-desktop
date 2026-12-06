@@ -68,26 +68,34 @@ const prev = () => act(P.prev, 400);
 
 // Сайт меняет громкость только шагами по 10%. Если текущее значение не кратно 10
 // (выставлено ползунком SoundCloud), первый шаг выравнивает его к ближайшему делению.
-let volBusy = Promise.resolve();
+// Громкость: пока идёт одна установка, новые запросы только меняют цель — так перетаскивание
+// по шкале не выстраивает очередь из десятков команд, а сразу идёт к последнему значению.
+let volTarget = null, volRunning = false;
 function setVolume(target) {
-  target = Math.round(Math.min(Math.max(+target || 0, 0), 100) / 10) * 10;
-  volBusy = volBusy.then(async () => {
+  volTarget = Math.round(Math.min(Math.max(+target || 0, 0), 100) / 10) * 10;
+  if (!volRunning) runVolume();
+}
+async function runVolume() {
+  volRunning = true;
+  try {
     let s = await exec(P.READ_STATE);
     if (!s) return;
-    if (s.muted && target > 0) {
+    if (s.muted && volTarget > 0) {
       await exec(P.mute);
       s = (await exec(P.READ_STATE)) || s; // громкость после включения звука, а не та, что была при выключенном
     }
-    for (let guard = 0; guard < 12 && s.volume !== target; guard++) {
-      const diff = target - s.volume;
+    for (let guard = 0; guard < 24 && s.volume !== volTarget; guard++) {
+      const diff = volTarget - s.volume;
       const steps = Math.sign(diff) * Math.max(1, Math.round(Math.abs(diff) / 10));
       await exec(P.volumeStepsJs(steps));
       const after = await exec(P.READ_STATE);
       if (!after || after.volume === s.volume) break; // упёрлись в 0 или 100
       s = after;
     }
+  } catch {} finally {
+    volRunning = false;
     syncState();
-  }).catch(() => {});
+  }
 }
 
 // Цвет по обложке: уменьшаем картинку до 1×1 пикселя. Храним только последний цвет.
@@ -405,6 +413,9 @@ function createWidget() {
     }, 250);
   });
   widget.on('close', (e) => { if (!quitting) { e.preventDefault(); manualWidget = false; widgetWanted = false; widget.hide(); } });
+  // Правый клик по фону плеера (это область перетаскивания) Windows отдаёт системному меню
+  // «Переместить / Закрыть». Подменяем его нашим меню.
+  widget.on('system-context-menu', (e) => { e.preventDefault(); showMenu(widgetMenuItems()); });
   // Win+D сворачивает окна, даже без кнопки сворачивания: сразу возвращаем мини-плеер
   widget.on('minimize', () => setTimeout(() => restoreWidget('minimize event'), 50));
   widget.on('hide', () => { if (widgetWanted) debugLog(`hide event while wanted ${JSON.stringify(winState(widget))}`); });

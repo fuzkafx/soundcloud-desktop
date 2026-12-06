@@ -40,10 +40,9 @@
   .main { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; position: relative; }
   .meta { padding-right: 24px; overflow: hidden; }
   .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .title span { display: inline-block; }
-  /* длинное название прокручивается только под курсором, а не крутится всё время */
+  /* длинное название: обычно с многоточием, под курсором прокручивается бегущей строкой */
   .card:hover .title.scroll { text-overflow: clip; }
-  .card:hover .title.scroll span { animation: marquee var(--dur, 8s) linear infinite; padding-right: 40px; }
+  .card:hover .title.scroll span { display: inline-block; animation: marquee var(--dur, 8s) linear infinite; padding-right: 40px; }
   @keyframes marquee { 0%, 15% { transform: translateX(0); } 85%, 100% { transform: translateX(var(--shift)); } }
   .artist { color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row { display: flex; align-items: center; gap: 2px; }
@@ -67,7 +66,8 @@
   .bar { -webkit-app-region: no-drag; flex: 1; height: 16px; display: flex; align-items: center; cursor: pointer; margin: 0 8px; position: relative; }
   .bar i { display: block; height: 4px; width: 100%; background: var(--track); border-radius: 2px; position: relative; overflow: hidden; transition: transform 150ms var(--ease); }
   .bar b { position: absolute; left: 0; top: 0; bottom: 0; background: var(--acc); border-radius: 2px; }
-  .bar:hover i { transform: scaleY(1.5); }
+  .bar:hover i, .bar.drag i { transform: scaleY(1.5); }
+  .bar.drag .tip { opacity: 1; }
   .tip { position: absolute; bottom: 16px; transform: translateX(-50%); background: var(--raised); color: var(--fg); border: 1px solid var(--border); font-size: 11px; font-variant-numeric: tabular-nums; padding: 2px 6px; border-radius: 4px; pointer-events: none; opacity: 0; white-space: nowrap; transition: opacity 160ms var(--ease); }
   .bar:hover .tip { opacity: 1; }
 
@@ -151,7 +151,7 @@
   };
   const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`; };
   let T = {}, C = {}, S = { playing: false, pos: 0, dur: 0, volume: 100 };
-  let lastArt = null, lastTitle = null, posAt = 0, posBase = 0, volHold = 0, pendingVol = null, pendingUntil = 0;
+  let lastArt = null, lastTitle = null, posAt = 0, posBase = 0, pendingVol = null, pendingUntil = 0, flashT = null;
 
   // 10 делений громкости
   for (let i = 0; i < 10; i++) $('vsteps').appendChild(document.createElement('s'));
@@ -174,8 +174,9 @@
     $('vol').hidden = !c.showVolume;
     document.querySelectorAll('.extra').forEach((e) => (e.hidden = !c.showExtra || !S.hasExtra));
     const tt = { prev: 'prev', next: 'next', like: 'like', shuffle: 'shuffle', repeat: 'repeat', vol: 'volume', x: 'hideHint', art: 'openHint' };
-    for (const [id, k] of Object.entries(tt)) $(id).title = T[k] || '';
+    for (const [id, k] of Object.entries(tt)) { $(id).title = T[k] || ''; $(id).setAttribute('aria-label', T[k] || ''); }
     render();
+    setupMarquee(); // размер, масштаб или режим могли измениться — пересчитать бегущую строку
   }
 
   function render() {
@@ -183,10 +184,11 @@
     $('card').classList.toggle('empty', !has);
     if (s.title !== lastTitle) { lastTitle = s.title; $('titleText').textContent = has ? s.title : (T.nothingPlaying || ''); setupMarquee(); }
     $('title').title = s.title || '';
-    $('artist').textContent = s.artist || ' ';
+    if (!flashT) $('artist').textContent = s.artist || ' ';
     if (s.art !== lastArt) { lastArt = s.art; $('art').style.backgroundImage = s.art ? `url("${s.art.replace(/"/g, '%22')}")` : ''; }
     $('playIcon').innerHTML = s.playing ? ICON.pause : ICON.play;
     $('play').title = s.playing ? T.pause : T.play;
+    $('play').setAttribute('aria-label', $('play').title || '');
     $('like').hidden = !s.hasLike || C.size === 'compact';
     $('like').classList.toggle('on', !!s.liked);
     $('shuffle').classList.toggle('on', !!s.shuffle);
@@ -212,10 +214,10 @@
   }
 
   function setupMarquee() {
-    const box = $('title'), span = $('titleText');
+    const box = $('title');
     box.classList.remove('scroll');
     requestAnimationFrame(() => {
-      const over = span.scrollWidth - box.clientWidth;
+      const over = box.scrollWidth - box.clientWidth;
       if (over > 4) {
         box.style.setProperty('--shift', `-${over + 8}px`);
         box.style.setProperty('--dur', `${Math.max(6, over / 18)}s`);
@@ -224,40 +226,58 @@
     });
   }
 
-  // Плавная полоса прогресса между обновлениями
-  function tick() {
-    const pos = S.playing ? posBase + (performance.now() - posAt) / 1000 : posBase;
-    const p = S.dur ? Math.min(pos / S.dur, 1) * 100 : 0;
-    $('fill').style.width = p + '%';
-    $('cfill').style.width = p + '%';
-    $('cur').textContent = fmt(Math.min(pos, S.dur || pos));
-    requestAnimationFrame(tick);
+  // Плавная полоса прогресса между обновлениями. DOM трогаем только когда значение изменилось,
+  // а на паузе кадры не крутим вовсе — меньше нагрузки на процессор.
+  let scrub = null; // доля 0..1, пока ползунок тянут мышью
+  let shownPct = '', shownCur = '', rafId = 0;
+  const curPos = () => (S.playing ? posBase + (performance.now() - posAt) / 1000 : posBase);
+  function paintProgress() {
+    const pos = scrub != null && S.dur ? scrub * S.dur : curPos();
+    const pct = (S.dur ? Math.min(pos / S.dur, 1) * 100 : 0).toFixed(2) + '%';
+    if (pct !== shownPct) { shownPct = pct; $('fill').style.width = pct; $('cfill').style.width = pct; }
+    const cur = fmt(Math.min(pos, S.dur || pos));
+    if (cur !== shownCur) { shownCur = cur; $('cur').textContent = cur; }
   }
-  requestAnimationFrame(tick);
+  function tick() {
+    paintProgress();
+    rafId = S.playing || scrub != null ? requestAnimationFrame(tick) : 0;
+  }
+  const kick = () => { if (!rafId) rafId = requestAnimationFrame(tick); };
 
   sc.onConfig(applyConfig);
   sc.onState((s) => {
     S = s; posBase = s.pos || 0; posAt = performance.now();
     render();
+    kick();
   });
 
   for (const id of ['prev', 'play', 'next', 'like', 'shuffle', 'repeat', 'mute']) $(id).onclick = () => sc.send(id);
   $('x').onclick = () => sc.send('close');
   $('art').onclick = () => sc.send('open');
   document.addEventListener('contextmenu', (e) => { e.preventDefault(); sc.send('menu'); });
+  // средняя кнопка мыши — пауза / играть
+  document.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); sc.send('play'); } });
 
-  function seekFrom(el, e) {
-    const r = el.getBoundingClientRect();
-    const f = Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1);
-    if (S.dur) { posBase = f * S.dur; posAt = performance.now(); }
-    sc.send('seek', f);
+  // Перемотка: клик или перетаскивание; во время перетаскивания показываем, куда отпустим
+  const frac = (el, e) => { const r = el.getBoundingClientRect(); return Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1); };
+  function showTip(f) { $('tip').style.left = (f * 100) + '%'; $('tip').textContent = fmt(f * S.dur); }
+  let scrubEl = null;
+  for (const id of ['bar', 'cbar']) {
+    $(id).onmousedown = (e) => {
+      if (e.button !== 0) return;
+      scrubEl = $(id); scrub = frac(scrubEl, e); showTip(scrub);
+      $('bar').classList.add('drag'); kick(); e.preventDefault();
+    };
   }
-  $('bar').onclick = (e) => seekFrom($('bar'), e);
-  $('cbar').onclick = (e) => seekFrom($('cbar'), e);
-  $('bar').onmousemove = (e) => {
-    const r = $('bar').getBoundingClientRect(), f = (e.clientX - r.left) / r.width;
-    $('tip').style.left = (f * 100) + '%'; $('tip').textContent = fmt(f * S.dur);
-  };
+  window.addEventListener('mousemove', (e) => { if (scrubEl) { scrub = frac(scrubEl, e); showTip(scrub); } });
+  window.addEventListener('mouseup', () => {
+    if (!scrubEl) return;
+    const f = scrub;
+    scrubEl = null; scrub = null; $('bar').classList.remove('drag');
+    if (S.dur) { posBase = f * S.dur; posAt = performance.now(); }
+    sc.send('seek', f); kick();
+  });
+  $('bar').onmousemove = (e) => { if (!scrubEl) showTip(frac($('bar'), e)); };
 
   // Громкость
   const pop = $('volpop');
@@ -269,11 +289,23 @@
   $('vol').onmouseleave = () => { hideT = setTimeout(hidePop, 600); };
   pop.onmouseleave = () => { hideT = setTimeout(hidePop, 400); };
   pop.onmouseenter = () => clearTimeout(hideT);
+  const curVol = () => (Date.now() < pendingUntil && pendingVol != null ? pendingVol : (S.muted ? 0 : S.volume));
+  let sentVol = null;
   function setVol(v) {
     v = Math.max(0, Math.min(100, Math.round(v / 10) * 10));
-    pendingVol = v; pendingUntil = Date.now() + 1500;
+    pendingUntil = Date.now() + 1500;
+    flashVolume(v); // отклик даже на краю шкалы, когда значение не меняется
+    if (v === pendingVol && v === sentVol) return; // то же деление — не шлём повторно
+    pendingVol = v; sentVol = v;
     renderVolume();
     sc.send('volume', v);
+  }
+  // В компактном режиме шкалы нет: на секунду показываем громкость вместо исполнителя
+  function flashVolume(v) {
+    if (C.size !== 'compact') return;
+    clearTimeout(flashT);
+    $('artist').textContent = `${T.volume || 'Volume'} ${v}%`;
+    flashT = setTimeout(() => { flashT = null; $('artist').textContent = S.artist || ' '; }, 1200);
   }
   let dragging = false;
   // левый край шкалы = 0%, правый = 100%
@@ -281,12 +313,34 @@
   $('vbar').onmousedown = (e) => { dragging = true; setVol(volFromEvent(e)); };
   window.addEventListener('mousemove', (e) => { if (dragging) setVol(volFromEvent(e)); });
   window.addEventListener('mouseup', () => (dragging = false));
-  // Колесо над мини-плеером — громкость
+  // Колесо над мини-плеером — громкость. Тачпад и «плавные» колёса шлют много мелких событий,
+  // поэтому копим прокрутку и меняем громкость на одно деление за каждый «щелчок» колеса.
+  let wheelAcc = 0;
   document.addEventListener('wheel', (e) => {
-    const cur = Date.now() < pendingUntil && pendingVol != null ? pendingVol : (S.muted ? 0 : S.volume);
-    setVol(cur + (e.deltaY < 0 ? 10 : -10));
+    wheelAcc += e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
+    const steps = Math.trunc(wheelAcc / 80);
+    if (!steps) return;
+    wheelAcc -= steps * 80;
+    setVol(curVol() - steps * 10);
     showPop(1200);
   }, { passive: true });
+
+  // Клавиши, когда мини-плеер в фокусе
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    const k = e.key;
+    if (k === ' ' || k === 'k' || k === 'л') sc.send('play');
+    else if ((k === 'ArrowLeft' || k === 'ArrowRight') && S.dur) {
+      const pos = Math.min(Math.max(curPos() + (k === 'ArrowRight' ? 5 : -5), 0), S.dur);
+      posBase = pos; posAt = performance.now();
+      sc.send('seek', pos / S.dur); kick();
+    } else if (k === 'ArrowUp' || k === 'ArrowDown') { setVol(curVol() + (k === 'ArrowUp' ? 10 : -10)); showPop(1200); }
+    else if (k === 'm' || k === 'ь') sc.send('mute');
+    else if (k === 'n' || k === 'т') sc.send('next');
+    else if (k === 'p' || k === 'з') sc.send('prev');
+    else return;
+    e.preventDefault();
+  });
 
   sc.send('ready');
 </script>
