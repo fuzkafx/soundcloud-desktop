@@ -45,6 +45,19 @@
   .btn:active { transform: scale(.98); }
   .btn.pri { background: var(--acc); border-color: transparent; color: #fff; }
   .btn.pri:hover { background: var(--acc); filter: brightness(1.08); }
+  /* горячие клавиши: сочетание как набор клавиш-колпачков */
+  #hkRows .row { border-top: 1px solid var(--line); }
+  .hk { display: inline-flex; gap: 4px; align-items: center; min-width: 140px; justify-content: flex-end; min-height: 32px;
+    border: 1px solid transparent; border-radius: 8px; padding: 0 8px; background: none; color: var(--fg); font: inherit; cursor: pointer;
+    transition: background-color 150ms var(--ease), border-color 150ms var(--ease); }
+  .hk:hover { background: var(--raised); }
+  .hk:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+  .hk.rec { border-color: var(--acc); background: var(--raised); color: var(--dim); }
+  .hk kbd { font: 12px/20px "Segoe UI Variable Text", "Segoe UI", sans-serif; padding: 0 6px; border-radius: 4px;
+    background: var(--raised); border: 1px solid var(--line); box-shadow: inset 0 -1px 0 var(--line); color: var(--fg); }
+  .hk .none { color: var(--muted); font-size: 13px; }
+  .hk-warn { display: block; color: #e5484d; font-size: 12px; margin-top: 4px; }
+  .row.disabled .hk { pointer-events: none; }
   .foot { color: var(--muted); font-size: 12px; margin-top: 24px; text-align: center; }
   .foot a { color: inherit; }
 </style>
@@ -98,10 +111,24 @@
     <input type="range" id="widgetOpacity" min="50" max="100" step="1"><span class="val" id="widgetOpacityV"></span></div>
   <div class="row"><label class="l" for="widgetScale" data-t="scale"></label>
     <input type="range" id="widgetScale" min="80" max="130" step="5"><span class="val" id="widgetScaleV"></span></div>
+  <div class="row"><label class="l" for="widgetDimIdle" data-t="widgetDimIdle"></label>
+    <span class="sw"><input type="checkbox" id="widgetDimIdle"><i></i></span></div>
+  <div class="row sub" data-dep="widgetDimIdle"><label class="l" for="widgetDimLevel" data-t="widgetDimLevel"></label>
+    <input type="range" id="widgetDimLevel" min="40" max="90" step="5"><span class="val" id="widgetDimLevelV"></span></div>
 </div>
 <div class="actions">
   <button class="btn pri" id="preview" data-t="preview"></button>
   <button class="btn" id="resetPos" data-t="resetWidgetPos"></button>
+</div>
+
+<h2 data-t="secHotkeys"></h2>
+<div class="card">
+  <div class="row"><label class="l" for="hotkeysEnabled"><span data-t="hotkeysEnabled"></span><span class="hint" data-t="hotkeysHint"></span></label>
+    <span class="sw"><input type="checkbox" id="hotkeysEnabled"><i></i></span></div>
+  <div id="hkRows"></div>
+</div>
+<div class="actions">
+  <button class="btn" id="resetHotkeys" data-t="hkReset"></button>
 </div>
 
 <p class="foot"><span data-t="about"></span> · <a href="#" id="repo">GitHub</a> · v<span id="ver"></span></p>
@@ -128,7 +155,8 @@
         seg.appendChild(b);
       }
     });
-    for (const id of ['widgetOpacity', 'widgetScale']) { $(id).value = S[id]; $(id + 'V').textContent = S[id] + '%'; }
+    for (const id of ['widgetOpacity', 'widgetScale', 'widgetDimLevel']) { $(id).value = S[id]; $(id + 'V').textContent = S[id] + '%'; }
+    renderHotkeys(p.hotkeyFailed || []);
     const sw = $('swatches'); sw.innerHTML = '';
     const custom = !COLORS.includes(S.widgetAccent);
     for (const c of COLORS) {
@@ -147,10 +175,72 @@
   }
 
   document.querySelectorAll('.sw input').forEach((el) => { el.onchange = () => cfg.set(el.id, el.checked); });
-  for (const id of ['widgetOpacity', 'widgetScale']) {
-    $(id).oninput = () => { $(id + 'V').textContent = $(id).value + '%'; if (id === 'widgetOpacity') cfg.set(id, +$(id).value); };
+  for (const id of ['widgetOpacity', 'widgetScale', 'widgetDimLevel']) {
+    $(id).oninput = () => { $(id + 'V').textContent = $(id).value + '%'; if (id !== 'widgetScale') cfg.set(id, +$(id).value); };
     $(id).onchange = () => cfg.set(id, +$(id).value);
   }
+
+  // ---- Горячие клавиши: запись сочетания ----
+  const HK = ['playPause', 'next', 'prev', 'volUp', 'volDown', 'mute'];
+  const KEYNAME = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', ' ': 'Space', Escape: 'Esc',
+    Enter: 'Enter', Tab: 'Tab', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', Insert: 'Insert', Delete: 'Delete' };
+  const SHOW = { CommandOrControl: 'Ctrl', Control: 'Ctrl', Up: '↑', Down: '↓', Left: '←', Right: '→' };
+  let recording = null;
+  const kbd = (accel) => accel.split('+').map((k) => `<kbd>${SHOW[k] || k}</kbd>`).join('');
+  function renderHotkeys(failed) {
+    const box = $('hkRows'), keys = S.hotkeys || {};
+    box.innerHTML = '';
+    for (const a of HK) {
+      const row = document.createElement('div');
+      row.className = 'row' + (S.hotkeysEnabled ? '' : ' disabled');
+      const label = document.createElement('label'); label.className = 'l';
+      label.textContent = T['hk_' + a] || a;
+      if (S.hotkeysEnabled && failed.includes(a) && keys[a]) {
+        const w = document.createElement('span'); w.className = 'hk-warn'; w.textContent = T.hkBusy; label.appendChild(w);
+      }
+      const b = document.createElement('button');
+      b.className = 'hk' + (recording === a ? ' rec' : '');
+      b.innerHTML = recording === a ? (T.hkPress || '') : (keys[a] ? kbd(keys[a]) : `<span class="none">${T.hkNone || ''}</span>`);
+      b.onclick = () => startRecording(a);
+      row.append(label, b);
+      box.appendChild(row);
+    }
+  }
+  function startRecording(a) {
+    recording = a;
+    cfg.action('hotkeysPause'); // иначе нажатое сочетание сработает как команда
+    renderHotkeys([]);
+  }
+  function stopRecording(accel) {
+    const a = recording;
+    recording = null;
+    if (accel !== undefined) cfg.set('hotkeys', { ...S.hotkeys, [a]: accel });
+    cfg.action('hotkeysResume');
+    renderHotkeys([]);
+  }
+  window.addEventListener('keydown', (e) => {
+    if (!recording) return;
+    e.preventDefault();
+    if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey) return stopRecording();
+    if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.altKey && !e.shiftKey) return stopRecording('');
+    if (['Control', 'Alt', 'Shift', 'Meta', 'AltGraph'].includes(e.key)) return; // ждём основную клавишу
+    let key = KEYNAME[e.key];
+    if (!key) {
+      if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);           // буква по физической клавише, не по раскладке
+      else if (/^Digit\d$/.test(e.code)) key = e.code.slice(5);
+      else if (/^F\d{1,2}$/.test(e.key)) key = e.key;
+      else if (/^Numpad\d$/.test(e.code)) key = 'num' + e.code.slice(6);
+      else return;
+    }
+    const mods = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter(Boolean);
+    if (!mods.length && !/^F\d{1,2}$/.test(key)) { // без модификатора сочетание перехватит обычный ввод
+      const b = document.querySelector('.hk.rec'); if (b) b.textContent = T.hkNeedMod || '';
+      return;
+    }
+    stopRecording([...mods, key].join('+'));
+  });
+  window.addEventListener('blur', () => { if (recording) stopRecording(); });
+  $('resetHotkeys').onclick = () => cfg.action('resetHotkeys');
   $('preview').onclick = () => cfg.action('previewWidget');
   $('resetPos').onclick = () => cfg.action('resetWidgetPos');
   $('repo').onclick = (e) => { e.preventDefault(); cfg.action('openRepo'); };

@@ -41,6 +41,9 @@
   .item.head .label { color: var(--dim); white-space: normal; line-height: 16px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .item.danger .label { color: var(--fg); }
   .sep { height: 1px; background: var(--line); margin: 4px 8px; }
+  @media (prefers-reduced-motion: reduce) {
+    .panel, .panel.in, .item { transition: none !important; transform: none !important; }
+  }
 </style>
 </head>
 <body>

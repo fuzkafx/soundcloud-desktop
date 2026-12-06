@@ -27,8 +27,11 @@
     background: rgba(var(--bg-rgb), var(--alpha)); border: 1px solid var(--border);
     box-shadow: 0 2px 8px rgba(0,0,0,.24);
     display: flex; gap: 12px; padding: 8px; overflow: hidden;
-    -webkit-app-region: drag; transition: background-color 300ms var(--ease);
+    -webkit-app-region: drag; transition: background-color 300ms var(--ease), opacity 300ms var(--ease);
   }
+  /* приглушение без курсора: полная яркость при наведении и пока идёт действие (громкость, перемотка) */
+  .dim .card { opacity: var(--dim, .6); }
+  .dim .card:hover, .dim.awake .card { opacity: 1; }
   .locked .card { -webkit-app-region: no-drag; }
   /* радиус обложки = 16 (карточка) − 8 (отступ) */
   .art {
@@ -37,6 +40,21 @@
   }
   .art::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: rgba(0,0,0,.45) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='white'%3E%3Cpath d='M9 2h5v5h-1.5V4.6L8 9.1 6.9 8l4.5-4.5H9zM3 4h4v1.5H3.5v7h7V9H12v5H2V4z'/%3E%3C/svg%3E") center/16px no-repeat; opacity: 0; transition: opacity 150ms var(--ease); }
   .art:hover::after { opacity: 1; }
+  /* два слоя обложки: новая проявляется поверх старой */
+  .art .lay { position: absolute; inset: 0; border-radius: inherit; background: center/cover no-repeat; opacity: 0; transition: opacity 300ms var(--ease); }
+  .art .lay.on { opacity: 1; }
+  /* заглушка, когда у трека нет обложки: нота */
+  .art.noart { background: var(--track) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2385858b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18V5l12-2v13'/%3E%3Ccircle cx='6' cy='18' r='3'/%3E%3Ccircle cx='18' cy='16' r='3'/%3E%3C/svg%3E") center/24px no-repeat; }
+  .compact .art.noart { background-size: 16px; }
+  /* смена трека: текст коротко гаснет и поднимается на 6px */
+  .meta { transition: opacity 180ms var(--ease), transform 180ms var(--ease); }
+  .meta.swap { opacity: 0; transform: translateY(6px); transition: none; }
+  /* трек без длительности (эфир): время скрыто, перемотки нет */
+  .nodur .bottom .time { visibility: hidden; }
+  .nodur .bar, .nodur .cbar { pointer-events: none; opacity: .4; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+  }
   .main { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; position: relative; }
   .meta { padding-right: 24px; overflow: hidden; }
   .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -107,7 +125,7 @@
 </head>
 <body>
 <div class="card empty" id="card">
-  <div class="art" id="art"></div>
+  <div class="art noart" id="art"><i class="lay"></i><i class="lay"></i></div>
   <div class="main" id="main">
     <div class="layout">
       <div class="meta" style="flex:1;min-width:0">
@@ -142,6 +160,9 @@
 </div>
 <script>
   const $ = (id) => document.getElementById(id);
+  // приглушённый плеер на время действия (громкость, перемотка) становится ярким
+  let wakeT;
+  const wake = (ms) => { document.body.classList.add('awake'); clearTimeout(wakeT); wakeT = setTimeout(() => document.body.classList.remove('awake'), ms); };
   const ICON = {
     play: '<path d="M4 2l10 6-10 6z"/>',
     pause: '<path d="M3 2h4v12H3zM9 2h4v12H9z"/>',
@@ -151,7 +172,7 @@
   };
   const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`; };
   let T = {}, C = {}, S = { playing: false, pos: 0, dur: 0, volume: 100 };
-  let lastArt = null, lastTitle = null, posAt = 0, posBase = 0, pendingVol = null, pendingUntil = 0, flashT = null;
+  let lastArt = null, posAt = 0, posBase = 0, pendingVol = null, pendingUntil = 0, flashT = null;
 
   // 10 делений громкости
   for (let i = 0; i < 10; i++) $('vsteps').appendChild(document.createElement('s'));
@@ -159,9 +180,11 @@
   function applyConfig(c) {
     C = c; T = c.strings || {};
     document.documentElement.lang = c.lang;
-    document.body.className = [c.size === 'compact' ? 'compact' : '', c.theme === 'light' ? 'light' : '', c.lock ? 'locked' : ''].join(' ');
+    const awake = document.body.classList.contains('awake');
+    document.body.className = [c.size === 'compact' ? 'compact' : '', c.theme === 'light' ? 'light' : '', c.lock ? 'locked' : '', c.dim ? 'dim' : '', awake ? 'awake' : ''].join(' ');
     document.body.style.zoom = (c.scale || 100) / 100;
     const r = document.documentElement.style;
+    if (c.dim) r.setProperty('--dim', c.dim / 100);
     r.setProperty('--acc', c.accent || '#ff5500');
     r.setProperty('--alpha', (c.opacity || 96) / 100);
     if (c.theme !== 'art') { r.removeProperty('--bg-rgb'); }
@@ -179,13 +202,52 @@
     setupMarquee(); // размер, масштаб или режим могли измениться — пересчитать бегущую строку
   }
 
+  // Обложка в два слоя: новая картинка проявляется поверх старой, но только когда загрузилась
+  let artLayer = 0, artReq = 0;
+  function setArt(url) {
+    const box = $('art'), lays = box.querySelectorAll('.lay');
+    const req = ++artReq;
+    if (!url) { lays.forEach((l) => l.classList.remove('on')); box.classList.add('noart'); return; }
+    const img = new Image();
+    img.onload = () => {
+      if (req !== artReq) return; // пока грузилась, трек сменился ещё раз
+      artLayer ^= 1;
+      lays[artLayer].style.backgroundImage = `url("${url.replace(/"/g, '%22')}")`;
+      lays[artLayer].classList.add('on');
+      lays[artLayer ^ 1].classList.remove('on');
+      box.classList.remove('noart');
+    };
+    img.onerror = () => { if (req === artReq) { lays.forEach((l) => l.classList.remove('on')); box.classList.add('noart'); } };
+    img.src = url;
+  }
+
+  // Смена трека: текст гаснет, меняется и поднимается на место
+  let metaKey = null;
+  function setMeta(title, artist) {
+    const key = title + '\n' + artist;
+    if (key === metaKey) return;
+    const first = metaKey === null;
+    metaKey = key;
+    const apply = () => {
+      $('titleText').textContent = title;
+      if (!flashT) $('artist').textContent = artist || ' ';
+      setupMarquee();
+    };
+    if (first) return apply();
+    const meta = document.querySelector('.meta');
+    meta.classList.add('swap');
+    setTimeout(() => { apply(); void meta.offsetWidth; meta.classList.remove('swap'); }, 120);
+  }
+
   function render() {
-    const s = S, has = !!s.title;
+    const s = S;
+    const has = !!s.title && !s.offline;
     $('card').classList.toggle('empty', !has);
-    if (s.title !== lastTitle) { lastTitle = s.title; $('titleText').textContent = has ? s.title : (T.nothingPlaying || ''); setupMarquee(); }
+    $('card').classList.toggle('nodur', !s.dur);
+    if (s.offline) setMeta(T.offline || '', T.offlineHint || '');
+    else setMeta(s.title || T.nothingPlaying || '', s.artist || '');
     $('title').title = s.title || '';
-    if (!flashT) $('artist').textContent = s.artist || ' ';
-    if (s.art !== lastArt) { lastArt = s.art; $('art').style.backgroundImage = s.art ? `url("${s.art.replace(/"/g, '%22')}")` : ''; }
+    if (s.art !== lastArt) { lastArt = s.art; setArt(s.art); }
     $('playIcon').innerHTML = s.playing ? ICON.pause : ICON.play;
     $('play').title = s.playing ? T.pause : T.play;
     $('play').setAttribute('aria-label', $('play').title || '');
@@ -265,7 +327,7 @@
   for (const id of ['bar', 'cbar']) {
     $(id).onmousedown = (e) => {
       if (e.button !== 0) return;
-      scrubEl = $(id); scrub = frac(scrubEl, e); showTip(scrub);
+      scrubEl = $(id); scrub = frac(scrubEl, e); showTip(scrub); wake(60000);
       $('bar').classList.add('drag'); kick(); e.preventDefault();
     };
   }
@@ -273,7 +335,7 @@
   window.addEventListener('mouseup', () => {
     if (!scrubEl) return;
     const f = scrub;
-    scrubEl = null; scrub = null; $('bar').classList.remove('drag');
+    scrubEl = null; scrub = null; $('bar').classList.remove('drag'); wake(1200);
     if (S.dur) { posBase = f * S.dur; posAt = performance.now(); }
     sc.send('seek', f); kick();
   });
@@ -294,6 +356,7 @@
   function setVol(v) {
     v = Math.max(0, Math.min(100, Math.round(v / 10) * 10));
     pendingUntil = Date.now() + 1500;
+    wake(1500);
     flashVolume(v); // отклик даже на краю шкалы, когда значение не меняется
     if (v === pendingVol && v === sentVol) return; // то же деление — не шлём повторно
     pendingVol = v; sentVol = v;
@@ -325,22 +388,6 @@
     showPop(1200);
   }, { passive: true });
 
-  // Клавиши, когда мини-плеер в фокусе
-  document.addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.altKey || e.metaKey) return;
-    const k = e.key;
-    if (k === ' ' || k === 'k' || k === 'л') sc.send('play');
-    else if ((k === 'ArrowLeft' || k === 'ArrowRight') && S.dur) {
-      const pos = Math.min(Math.max(curPos() + (k === 'ArrowRight' ? 5 : -5), 0), S.dur);
-      posBase = pos; posAt = performance.now();
-      sc.send('seek', pos / S.dur); kick();
-    } else if (k === 'ArrowUp' || k === 'ArrowDown') { setVol(curVol() + (k === 'ArrowUp' ? 10 : -10)); showPop(1200); }
-    else if (k === 'm' || k === 'ь') sc.send('mute');
-    else if (k === 'n' || k === 'т') sc.send('next');
-    else if (k === 'p' || k === 'з') sc.send('prev');
-    else return;
-    e.preventDefault();
-  });
 
   sc.send('ready');
 </script>

@@ -69,6 +69,17 @@ Unofficial desktop client for [soundcloud.com](https://soundcloud.com) on Window
 | `Ctrl+,` | Настройки |
 | `Ctrl+Q` | Выход |
 
+Глобальные клавиши работают из любой программы, их можно изменить или выключить в «Настройки → Горячие клавиши»:
+
+| Клавиши | Действие |
+|---|---|
+| `Ctrl+Alt+P` | Играть / пауза |
+| `Ctrl+Alt+→` / `Ctrl+Alt+←` | Следующий / предыдущий трек |
+| `Ctrl+Alt+↑` / `Ctrl+Alt+↓` | Громче / тише |
+| `Ctrl+Shift+Alt+M` | Выключить звук |
+
+Клик по мини-плееру не забирает фокус у программы, в которой вы работаете или играете.
+
 ---
 
 ## English
@@ -111,6 +122,17 @@ The most used options are also in the mini player's right-click menu.
 | `F5`, `Ctrl+R` | Reload |
 | `Ctrl+,` | Settings |
 | `Ctrl+Q` | Quit |
+
+Global hotkeys work from any app and can be changed or turned off in Settings → Hotkeys:
+
+| Keys | Action |
+|---|---|
+| `Ctrl+Alt+P` | Play / pause |
+| `Ctrl+Alt+→` / `Ctrl+Alt+←` | Next / previous track |
+| `Ctrl+Alt+↑` / `Ctrl+Alt+↓` | Volume up / down |
+| `Ctrl+Shift+Alt+M` | Mute |
+
+Clicking the mini player does not take focus away from the app you are working or playing in.
 
 ---
 

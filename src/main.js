@@ -1,8 +1,8 @@
-const { app, BrowserWindow, Tray, shell, nativeImage, ipcMain, screen, nativeTheme, net } = require('electron');
+const { app, BrowserWindow, Tray, shell, nativeImage, ipcMain, screen, nativeTheme, net, globalShortcut, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { dict, resolveLang } = require('./i18n');
-const { createStore } = require('./settings');
+const { createStore, DEFAULT_HOTKEYS } = require('./settings');
 const P = require('./player');
 const { Presence } = require('./discord');
 const presence = new Presence();
@@ -112,12 +112,27 @@ async function artColor(url) {
   } catch { return null; }
 }
 
+// Обрыв сети: флаг для плеера и проверка раз в 5 секунд, вернулась ли сеть
+let offline = false, offlineTimer = null;
+function setOffline(on) {
+  if (on === offline) return;
+  offline = on;
+  debugLog(`offline=${on}`);
+  clearInterval(offlineTimer);
+  if (on) {
+    offlineTimer = setInterval(() => { if (net.isOnline() && alive(win)) win.reload(); }, 5000);
+    state = { ...state, playing: false, offline: true };
+    if (alive(widget) && widget.isVisible()) widget.webContents.send('state', state);
+  }
+}
+
 // Номер запроса: ответ старого опроса, пришедший после нового, отбрасываем
 let lastPlaying = null, lastTitle = null, syncSeq = 0;
 function syncState() {
   const seq = ++syncSeq;
   exec(P.READ_STATE).then(async (s) => {
     if (!s || seq !== syncSeq) return;
+    s.offline = offline;
     state = s;
     presence.update(s);
     if (s.playing !== lastPlaying) { lastPlaying = s.playing; thumbar(); refreshTray(); }
@@ -296,7 +311,11 @@ function createWindow() {
     win.setTitle(tt);
     if (tray) tray.setToolTip(tt.slice(0, 127));
   });
-  win.webContents.on('did-finish-load', () => { lastPlaying = null; syncState(); });
+  win.webContents.on('did-finish-load', () => { lastPlaying = null; setOffline(false); syncState(); });
+  // Нет сети: страница не загрузилась. Плеер пишет «Нет соединения», а когда сеть вернётся — перезагружаем
+  win.webContents.on('did-fail-load', (_e, code, _desc, _url, isMainFrame) => {
+    if (isMainFrame && code !== -3) setOffline(true); // -3 = загрузку отменили, это не ошибка сети
+  });
 
   // Ссылки: SoundCloud и логин — внутри, всё прочее — в браузере по умолчанию
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -377,7 +396,23 @@ function widgetConfig() {
     lang, strings: dict[lang],
     size: s.widgetSize, theme, accent: s.widgetAccent, opacity: s.widgetOpacity, scale: s.widgetScale,
     showVolume: s.widgetShowVolume, showExtra: s.widgetShowExtra, lock: s.widgetLock,
+    dim: s.widgetDimIdle ? (s.widgetDimLevel || 60) : 0,
   };
+}
+
+// Плеер вылез за край (отключили монитор, сменили разрешение или масштаб) — вернуть внутрь
+function ensureWidgetOnScreen() {
+  if (!alive(widget)) return;
+  const b = widget.getBounds();
+  const wa = screen.getDisplayMatching(b).workArea;
+  const M = 8;
+  const x = Math.min(Math.max(b.x, wa.x + M), wa.x + wa.width - b.width - M);
+  const y = Math.min(Math.max(b.y, wa.y + M), wa.y + wa.height - b.height - M);
+  if (x !== b.x || y !== b.y) {
+    widget.setPosition(Math.round(x), Math.round(y));
+    store.set('widgetPos', { x: Math.round(x), y: Math.round(y) });
+    debugLog(`widget moved back on screen: ${b.x},${b.y} -> ${x},${y}`);
+  }
 }
 
 function createWidget() {
@@ -387,6 +422,8 @@ function createWidget() {
     x: pos.x, y: pos.y, width: w, height: h,
     frame: false, transparent: true, resizable: false, maximizable: false, minimizable: false, fullscreenable: false,
     alwaysOnTop: store.get('widgetOnTop'), skipTaskbar: true, show: false, hasShadow: false,
+    // клики по плееру не уводят фокус из игры или редактора (WS_EX_NOACTIVATE)
+    focusable: false,
     icon: iconPath, title: 'SoundCloud mini player',
     webPreferences: { preload: path.join(__dirname, 'widget-preload.js'), contextIsolation: true, sandbox: true },
   });
@@ -561,7 +598,14 @@ ipcMain.on('widget', (_e, cmd, arg) => {
     case 'play': playPause(); break;
     case 'next': next(); break;
     case 'prev': prev(); break;
-    case 'like': act(P.like); break;
+    case 'like':
+      // без входа сайт открывает окно входа на скрытой странице — показываем её, чтобы было видно
+      exec(P.like).then(() => setTimeout(async () => {
+        const modal = await exec(`(() => { const m = document.querySelector('.modal'); return !!(m && m.offsetParent !== null); })()`);
+        if (modal) show();
+        syncState();
+      }, 600));
+      break;
     case 'shuffle': act(P.shuffle); break;
     case 'repeat': act(P.repeat); break;
     case 'mute': act(P.mute); break;
@@ -587,7 +631,34 @@ function openSettings() {
   settingsWin.loadFile(path.join(__dirname, 'settings.html'));
 }
 function settingsPayload() {
-  return { settings: store.all(), lang, strings: dict[lang], version: app.getVersion() };
+  return { settings: store.all(), lang, strings: dict[lang], version: app.getVersion(), hotkeyFailed };
+}
+
+// ---------- Глобальные горячие клавиши ----------
+const HOTKEY_ACTIONS = {
+  playPause: () => playPause(),
+  next: () => next(),
+  prev: () => prev(),
+  // пока громкость ещё выставляется, считаем от цели, иначе от текущего значения
+  volUp: () => setVolume((volRunning ? volTarget : state.volume ?? 0) + 10),
+  volDown: () => setVolume((volRunning ? volTarget : state.volume ?? 0) - 10),
+  mute: () => act(P.mute),
+};
+let hotkeyFailed = []; // действия, чьи сочетания заняты другой программой
+function applyHotkeys() {
+  globalShortcut.unregisterAll();
+  hotkeyFailed = [];
+  if (store.get('hotkeysEnabled')) {
+    const keys = { ...DEFAULT_HOTKEYS, ...(store.get('hotkeys') || {}) };
+    for (const [action, accel] of Object.entries(keys)) {
+      if (!accel || !HOTKEY_ACTIONS[action]) continue;
+      let ok = false;
+      try { ok = globalShortcut.register(accel, HOTKEY_ACTIONS[action]); } catch {}
+      if (!ok) hotkeyFailed.push(action);
+    }
+    if (hotkeyFailed.length) debugLog(`hotkeys not registered: ${hotkeyFailed.join(', ')}`);
+  }
+  if (alive(settingsWin)) settingsWin.webContents.send('settings', settingsPayload());
 }
 function applyAutostart() {
   if (!app.isPackaged) return;
@@ -601,6 +672,7 @@ function setSetting(k, v) {
   if (k === 'language') { lang = resolveLang(v, app.getLocale()); refreshTray(); thumbar(); presence.setButtonLabel(t('discordButton')); if (alive(settingsWin)) settingsWin.setTitle(t('settingsTitle')); }
   if (k === 'discord') { presence.setEnabled(!!v); presence.update(state); }
   if (k === 'autostart' || k === 'autostartHidden') applyAutostart();
+  if (k === 'hotkeys' || k === 'hotkeysEnabled') applyHotkeys();
   if (k.startsWith('widget') || k === 'language') { applyWidgetConfig(); updateWidgetVisibility(); }
   if (alive(settingsWin)) settingsWin.webContents.send('settings', settingsPayload());
 }
@@ -609,6 +681,10 @@ ipcMain.on('settings:set', (_e, k, v) => setSetting(k, v));
 ipcMain.on('settings:action', (_e, a) => {
   if (a === 'previewWidget') { manualWidget = true; showWidget(); }
   if (a === 'resetWidgetPos') resetWidgetPos();
+  // пока в настройках записывают сочетание, глобальные клавиши снимаем, иначе нажатие сработает как команда
+  if (a === 'hotkeysPause') globalShortcut.unregisterAll();
+  if (a === 'hotkeysResume') applyHotkeys();
+  if (a === 'resetHotkeys') setSetting('hotkeys', { ...DEFAULT_HOTKEYS });
   if (a === 'openRepo') shell.openExternal('https://github.com/fuzkafx/soundcloud-desktop');
 });
 function resetWidgetPos() {
@@ -636,12 +712,23 @@ function createTray() {
 
 app.on('second-instance', show);
 app.on('before-quit', () => { quitting = true; saveWinState(); presence.disconnect(); });
+app.on('will-quit', () => globalShortcut.unregisterAll());
 
 app.whenReady().then(() => {
   lang = resolveLang(store.get('language'), app.getLocale());
   createWindow();
   createTray();
   applyAutostart();
+  applyHotkeys();
   presence.setButtonLabel(t('discordButton'));
   presence.setEnabled(!!store.get('discord'));
+  // смена мониторов, разрешения или масштаба — проверить, что плеер на экране
+  for (const ev of ['display-removed', 'display-added', 'display-metrics-changed']) {
+    screen.on(ev, () => setTimeout(ensureWidgetOnScreen, 500));
+  }
+  // после сна: обновить состояние, положение плеера и Discord
+  powerMonitor.on('resume', () => {
+    debugLog('resume from sleep');
+    setTimeout(() => { syncState(); ensureWidgetOnScreen(); presence.update(state); }, 2000);
+  });
 });
