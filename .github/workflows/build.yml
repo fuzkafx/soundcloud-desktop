@@ -1,10 +1,11 @@
-name: Build installer
+name: Build installer (Electron 1.x)
 
-# Builds the Windows installer on GitHub's servers.
-# Push a tag like v1.0.1 to build and attach the installer to that release.
+# Builds the Windows installer of the Electron version (1.x) on GitHub's servers.
+# Push a tag like v1.0.12 to build and attach the installer to that release.
+# The Rust version (2.x) is built by build-rust.yml.
 on:
   push:
-    tags: ['v*']
+    tags: ['v1.*']
   workflow_dispatch:
 
 permissions:
