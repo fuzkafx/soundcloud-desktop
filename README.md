@@ -32,11 +32,13 @@ Unofficial desktop client for [soundcloud.com](https://soundcloud.com) on Window
 
 ### Установка
 
-1. Скачайте `SoundCloud-Desktop-Setup-x.x.x.exe` со страницы [Releases](https://github.com/fuzkafx/soundcloud-desktop/releases/latest).
-2. Запустите установщик. Windows SmartScreen может предупредить, что издатель неизвестен (у установщика нет платной подписи): нажмите «Подробнее» → «Выполнить в любом случае».
+1. Скачайте `SoundCloud.exe` со страницы [Releases](https://github.com/fuzkafx/soundcloud-desktop/releases/latest). Установка не нужна: положите файл в любую папку, например `%LOCALAPPDATA%\Programs\SoundCloud`, и запустите. Нужен WebView2, он уже есть в Windows 10 и 11.
+2. Windows SmartScreen может предупредить, что издатель неизвестен (у программы нет платной подписи): нажмите «Подробнее» → «Выполнить в любом случае».
 3. Войдите в свой аккаунт SoundCloud в окне программы. Вход сохраняется.
 
 Чтобы закрепить на панели задач, нажмите правой кнопкой на значок запущенной программы → «Закрепить на панели задач».
+
+Версия 2.x переписана на Rust (Tauri) и занимает в разы меньше места и памяти. Discord-статус, глобальные горячие клавиши и автозапуск в ней пока не работают. Если они нужны, возьмите установщик версии [1.0.11](https://github.com/fuzkafx/soundcloud-desktop/releases/tag/v1.0.11) на Electron.
 
 ### Возможности
 
@@ -86,11 +88,13 @@ Unofficial desktop client for [soundcloud.com](https://soundcloud.com) on Window
 
 ### Install
 
-1. Download `SoundCloud-Desktop-Setup-x.x.x.exe` from [Releases](https://github.com/fuzkafx/soundcloud-desktop/releases/latest).
-2. Run it. Windows SmartScreen may warn about an unknown publisher (the installer is not code-signed): click "More info" → "Run anyway".
+1. Download `SoundCloud.exe` from [Releases](https://github.com/fuzkafx/soundcloud-desktop/releases/latest). No installation needed: put it in any folder, for example `%LOCALAPPDATA%\Programs\SoundCloud`, and run it. It needs WebView2, which Windows 10 and 11 already have.
+2. Windows SmartScreen may warn about an unknown publisher (the app is not code-signed): click "More info" → "Run anyway".
 3. Sign in to SoundCloud inside the app. The session is kept between launches.
 
 To pin it, right-click the running app's taskbar icon → "Pin to taskbar".
+
+Version 2.x is rewritten in Rust (Tauri) and takes far less disk space and memory. The Discord status, global hotkeys and start with Windows do not work in it yet. If you need them, use the Electron installer of [1.0.11](https://github.com/fuzkafx/soundcloud-desktop/releases/tag/v1.0.11).
 
 ### Features
 
