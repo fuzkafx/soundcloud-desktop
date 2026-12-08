@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/remote-schema.json",
+  "identifier": "soundcloud-remote",
+  "description": "Страница soundcloud.com в главном окне: только передача состояния плеера и сигналов",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["https://soundcloud.com/*", "https://*.soundcloud.com/*"]
+  },
+  "permissions": ["allow-player-event", "allow-page-signal"]
+}

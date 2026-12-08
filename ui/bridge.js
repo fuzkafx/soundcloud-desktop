@@ -1,0 +1,50 @@
+// Замена *-preload.js из Electron: те же window.sc / window.cfg / window.menu поверх Tauri IPC,
+// чтобы HTML-интерфейсы остались почти без изменений.
+(() => {
+  const T = window.__TAURI__;
+  const invoke = T.core.invoke;
+  // ответ на 'ready' / get должен прийти уже после подписки на события, иначе первое событие потеряется
+  const subscriptions = [];
+  const on = (event, fn) => { subscriptions.push(T.event.listen(event, (e) => fn(e.payload))); };
+  const subscribed = () => Promise.all(subscriptions);
+
+  // мини-плеер (widget-preload.js)
+  window.sc = {
+    send: async (cmd, arg) => {
+      if (cmd === 'ready') await subscribed();
+      return invoke('widget_cmd', { cmd, arg: arg === undefined ? null : arg });
+    },
+    onState: (fn) => on('state', fn),
+    onConfig: (fn) => on('config', fn),
+  };
+
+  // настройки (settings-preload.js)
+  window.cfg = {
+    get: async () => { await subscribed(); return invoke('settings_get'); },
+    set: (key, value) => invoke('settings_set', { key, value }),
+    action: (action) => invoke('settings_action', { action }),
+    onChange: (fn) => on('settings', fn),
+  };
+
+  // своё контекстное меню (menu-preload.js)
+  window.menu = {
+    onShow: (fn) => { on('menu:show', fn); subscribed().then(() => invoke('menu_cmd', { cmd: 'ready' })); },
+    size: (w, h) => invoke('menu_cmd', { cmd: 'size', w, h }),
+    pick: (id) => invoke('menu_cmd', { cmd: 'pick', id }),
+    close: () => invoke('menu_cmd', { cmd: 'close' }),
+  };
+
+  // Перетаскивание мини-плеера. Области -webkit-app-region: drag из widget.html движок WebView2
+  // делает «заголовком окна»: правый клик по ним не доходит до страницы и меню не открывается.
+  // Поэтому эти области выключаем и перетаскиваем сами — по разметке, как в Electron-версии.
+  if (!/widget\.html$/.test(location.pathname)) return;
+  const style = document.createElement('style');
+  style.textContent = '*{-webkit-app-region:none!important;app-region:none!important}';
+  (document.head || document.documentElement).appendChild(style);
+  const noDrag = 'button, input, a, .bar, .cbar, .volpop, #art, .art';
+  document.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || document.body.classList.contains('locked')) return;
+    if (e.target.closest(noDrag) || !e.target.closest('.card')) return;
+    T.window.getCurrentWindow().startDragging();
+  });
+})();
