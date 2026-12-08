@@ -58,6 +58,8 @@
   .hk .none { color: var(--muted); font-size: 13px; }
   .hk-warn { display: block; color: #e5484d; font-size: 12px; margin-top: 4px; }
   .row.disabled .hk { pointer-events: none; }
+  /* настройки, которых в этой версии ещё нет (payload.unsupported), скрыты */
+  [hidden] { display: none !important; }
   .foot { color: var(--muted); font-size: 12px; margin-top: 24px; text-align: center; }
   .foot a { color: inherit; }
 </style>
@@ -71,11 +73,11 @@
     <div class="seg" data-key="language" data-opts="auto:langAuto,ru:Русский,en:English"></div></div>
   <div class="row"><label class="l" for="closeToTray"><span data-t="closeToTray"></span><span class="hint" data-t="closeToTrayHint"></span></label>
     <span class="sw"><input type="checkbox" id="closeToTray"><i></i></span></div>
-  <div class="row"><label class="l" for="autostart" data-t="autostart"></label>
+  <div class="row" data-feature="autostart"><label class="l" for="autostart" data-t="autostart"></label>
     <span class="sw"><input type="checkbox" id="autostart"><i></i></span></div>
-  <div class="row sub" data-dep="autostart"><label class="l" for="autostartHidden" data-t="autostartHidden"></label>
+  <div class="row sub" data-dep="autostart" data-feature="autostart"><label class="l" for="autostartHidden" data-t="autostartHidden"></label>
     <span class="sw"><input type="checkbox" id="autostartHidden"><i></i></span></div>
-  <div class="row"><label class="l" for="discord"><span data-t="discord"></span><span class="hint" data-t="discordHint"></span></label>
+  <div class="row" data-feature="discord"><label class="l" for="discord"><span data-t="discord"></span><span class="hint" data-t="discordHint"></span></label>
     <span class="sw"><input type="checkbox" id="discord"><i></i></span></div>
 </div>
 
@@ -121,13 +123,13 @@
   <button class="btn" id="resetPos" data-t="resetWidgetPos"></button>
 </div>
 
-<h2 data-t="secHotkeys"></h2>
-<div class="card">
+<h2 data-t="secHotkeys" data-feature="hotkeys"></h2>
+<div class="card" data-feature="hotkeys">
   <div class="row"><label class="l" for="hotkeysEnabled"><span data-t="hotkeysEnabled"></span><span class="hint" data-t="hotkeysHint"></span></label>
     <span class="sw"><input type="checkbox" id="hotkeysEnabled"><i></i></span></div>
   <div id="hkRows"></div>
 </div>
-<div class="actions">
+<div class="actions" data-feature="hotkeys">
   <button class="btn" id="resetHotkeys" data-t="hkReset"></button>
 </div>
 
@@ -141,6 +143,8 @@
 
   function render(p) {
     S = p.settings; T = p.strings;
+    const unsupported = p.unsupported || [];
+    document.querySelectorAll('[data-feature]').forEach((el) => { el.hidden = unsupported.includes(el.dataset.feature); });
     document.documentElement.lang = p.lang;
     document.title = T.settingsTitle;
     document.querySelectorAll('[data-t]').forEach((el) => { el.textContent = T[el.dataset.t] || el.dataset.t; });
@@ -149,6 +153,7 @@
       seg.innerHTML = '';
       for (const pair of seg.dataset.opts.split(',')) {
         const [v, label] = pair.split(':');
+        if (seg.dataset.key === 'widgetTheme' && v === 'art' && unsupported.includes('artTheme')) continue;
         const b = document.createElement('button');
         b.textContent = T[label] || label;
         b.className = S[seg.dataset.key] === v ? 'on' : '';

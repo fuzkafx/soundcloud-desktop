@@ -1,0 +1,21 @@
+name: Check Rust version
+
+# Compiles the Rust (Tauri) app and runs its unit tests on every change to it.
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', 'inject/**', 'ui/**', 'assets/icons/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/check.yml']
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build and test
+        run: cargo test -p soundcloud-desktop --locked

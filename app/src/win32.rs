@@ -30,7 +30,8 @@ fn hwnd(h: isize) -> HWND {
 
 // ---------- Мини-плеер ----------
 
-/// WS_EX_TOOLWINDOW: Win+D не прячет окно и его нет в Alt+Tab.
+/// WS_EX_TOOLWINDOW: окна нет в Alt+Tab и Win+D его не сворачивает. Но рабочий стол при Win+D всё равно
+/// ложится поверх обычных окон, поэтому плеер без «Поверх всех окон» поднимает сторож (start_watchdog).
 /// WS_EX_NOACTIVATE: клик по окну не забирает фокус у игры или редактора.
 pub fn make_tool_window(h: isize, topmost: bool) {
     unsafe {
@@ -54,7 +55,21 @@ pub fn show_no_activate(h: isize, topmost: bool) {
     }
 }
 
-/// Для диагностики: какое окно сейчас на переднем плане (дескриптор и класс).
+/// Поднять окно поверх остальных, не забирая фокус (рабочий стол на переднем плане после Win+D).
+pub fn raise_topmost(h: isize) {
+    unsafe {
+        let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+}
+
+/// Вернуть окно из «поверх всех» в обычный режим.
+pub fn drop_topmost(h: isize) {
+    unsafe {
+        let _ = SetWindowPos(hwnd(h), Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+/// Какое окно сейчас на переднем плане (дескриптор и класс): для журнала и для сторожа Win+D.
 pub fn foreground() -> (isize, String) {
     unsafe {
         let w = GetForegroundWindow();
@@ -101,6 +116,8 @@ struct Thumbar {
     next: HICON,
     added: bool,
     playing: bool,
+    /// подписи на текущем языке: назад, играть, пауза, вперёд
+    labels: [String; 4],
 }
 
 thread_local! {
@@ -137,14 +154,18 @@ fn button(id: u32, icon: HICON, tooltip: &str) -> THUMBBUTTON {
 
 impl Thumbar {
     fn play_button(&self) -> THUMBBUTTON {
-        if self.playing { button(ID_PLAY, self.pause, "Пауза") } else { button(ID_PLAY, self.play, "Играть") }
+        if self.playing { button(ID_PLAY, self.pause, &self.labels[2]) } else { button(ID_PLAY, self.play, &self.labels[1]) }
+    }
+
+    fn buttons(&self) -> [THUMBBUTTON; 3] {
+        [button(ID_PREV, self.prev, &self.labels[0]), self.play_button(), button(ID_NEXT, self.next, &self.labels[3])]
     }
 
     fn add(&mut self) {
         if self.added {
             return;
         }
-        let buttons = [button(ID_PREV, self.prev, "Предыдущий"), self.play_button(), button(ID_NEXT, self.next, "Следующий")];
+        let buttons = self.buttons();
         match unsafe { self.list.ThumbBarAddButtons(self.hwnd, &buttons) } {
             Ok(()) => {
                 self.added = true;
@@ -181,7 +202,7 @@ unsafe extern "system" fn subclass_proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARA
 }
 
 /// Вызывать в главном потоке, до показа окна.
-pub fn install_thumbar(h: isize, app: AppHandle) {
+pub fn install_thumbar(h: isize, app: AppHandle, labels: [String; 4]) {
     let _ = APP.set(app);
     unsafe {
         let _ = TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarButtonCreated")));
@@ -202,6 +223,7 @@ pub fn install_thumbar(h: isize, app: AppHandle) {
             next: icon_from_png(include_bytes!("../../assets/icons/next.png")),
             added: false,
             playing: false,
+            labels,
         };
         let ok = SetWindowSubclass(hwnd(h), Some(subclass_proc), SUBCLASS_ID, 0).as_bool();
         crate::log(&format!("thumbar: subclass installed={ok}"));
@@ -217,6 +239,18 @@ pub fn thumbar_set_playing(playing: bool) {
             t.playing = playing;
             if t.added {
                 let _ = unsafe { t.list.ThumbBarUpdateButtons(t.hwnd, &[t.play_button()]) };
+            }
+        }
+    });
+}
+
+/// Сменить подписи кнопок (язык интерфейса). Вызывать в главном потоке.
+pub fn thumbar_set_labels(labels: [String; 4]) {
+    THUMBAR.with(|t| {
+        if let Some(t) = t.borrow_mut().as_mut() {
+            t.labels = labels;
+            if t.added {
+                let _ = unsafe { t.list.ThumbBarUpdateButtons(t.hwnd, &t.buttons()) };
             }
         }
     });

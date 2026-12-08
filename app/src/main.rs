@@ -18,7 +18,8 @@ mod win32;
 
 use std::{
     fs::{File, OpenOptions},
-    io::Write,
+    io::{Seek, SeekFrom, Write},
+    path::PathBuf,
     sync::{
         Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -65,7 +66,8 @@ const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreen
     --renderer-process-limit=1 \
     --disable-site-isolation-trials";
 
-/// Флаги эксперимента: SCD_EXTRA_ARGS добавляет аргументы движка, SCD_BLOCK=0 / SCD_MEMLOW=0 выключают оптимизации.
+/// Флаги эксперимента: SCD_EXTRA_ARGS добавляет аргументы движка, SCD_MEMLOW=0 выключает режим пониженной памяти,
+/// SCD_BLOCK=1 включает блокировку аналитики и рекламы (по умолчанию сайт не трогаем).
 fn browser_args() -> String {
     match std::env::var("SCD_EXTRA_ARGS") {
         Ok(extra) if !extra.trim().is_empty() => format!("{BROWSER_ARGS} {}", extra.trim()),
@@ -75,6 +77,11 @@ fn browser_args() -> String {
 
 fn flag(name: &str) -> bool {
     std::env::var(name).map(|v| v != "0").unwrap_or(true)
+}
+
+/// Эксперименты, выключенные по умолчанию: включаются значением 1.
+fn opt_in(name: &str) -> bool {
+    std::env::var(name).map(|v| v == "1").unwrap_or(false)
 }
 
 static QUITTING: AtomicBool = AtomicBool::new(false);
@@ -89,6 +96,12 @@ pub static BLOCKED_COUNT: AtomicUsize = AtomicUsize::new(0);
 static PLAYER: Mutex<Value> = Mutex::new(Value::Null);
 static PAGE_TITLE: Mutex<String> = Mutex::new(String::new());
 static LANG: Mutex<&'static str> = Mutex::new("en");
+/// Когда главное окно последний раз потеряло фокус: клик по трею забирает фокус раньше, чем приходит событие клика.
+static MAIN_BLUR: Mutex<Option<Instant>> = Mutex::new(None);
+/// Последнее состояние плеера, попавшее в журнал: название и «играет».
+static LOGGED_STATE: Mutex<(String, bool)> = Mutex::new((String::new(), false));
+/// Настройки, которые в этой версии ещё не работают: страница настроек их прячет.
+const UNSUPPORTED: [&str; 4] = ["hotkeys", "discord", "autostart", "artTheme"];
 
 pub fn quitting() -> bool {
     QUITTING.load(Ordering::Relaxed)
@@ -127,10 +140,15 @@ fn update_lang() {
 // ---------- Журнал: %LOCALAPPDATA%\com.github.soundcloud-desktop\spike.log ----------
 
 static LOG: OnceLock<Mutex<File>> = OnceLock::new();
+static LOG_SIZE: AtomicU64 = AtomicU64::new(0);
 static START: OnceLock<Instant> = OnceLock::new();
+/// Журнал не растёт бесконечно: дойдя до этого размера, начинается заново.
+const LOG_LIMIT: u64 = 512 * 1024;
 
 pub fn log(msg: &str) {
     let secs = START.get().map(|s| s.elapsed().as_secs_f64()).unwrap_or(0.0);
+    // часть сообщений приходит со страницы сайта: одна строка и разумная длина
+    let msg: String = msg.chars().take(1000).map(|c| if c == '\n' || c == '\r' { ' ' } else { c }).collect();
     let line = format!("[+{secs:>9.1}s] {msg}\n");
     if cfg!(debug_assertions) {
         eprint!("{line}");
@@ -138,7 +156,13 @@ pub fn log(msg: &str) {
     if let Some(f) = LOG.get()
         && let Ok(mut f) = f.lock()
     {
-        let _ = f.write_all(line.as_bytes());
+        if LOG_SIZE.load(Ordering::Relaxed) + line.len() as u64 > LOG_LIMIT && f.set_len(0).is_ok() {
+            let _ = f.seek(SeekFrom::Start(0));
+            LOG_SIZE.store(0, Ordering::Relaxed);
+        }
+        if f.write_all(line.as_bytes()).is_ok() {
+            LOG_SIZE.fetch_add(line.len() as u64, Ordering::Relaxed);
+        }
     }
 }
 
@@ -147,7 +171,14 @@ fn init_log(app: &AppHandle) {
     let Ok(dir) = app.path().app_local_data_dir() else { return };
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join("spike.log");
-    if let Ok(f) = OpenOptions::new().create(true).append(true).open(&path) {
+    // не append: такой файл в Windows нельзя обрезать, а журнал ограничен по размеру (LOG_LIMIT)
+    if let Ok(mut f) = OpenOptions::new().create(true).truncate(false).write(true).open(&path) {
+        let size = f.metadata().map(|m| m.len()).unwrap_or(0);
+        if size > LOG_LIMIT / 2 && f.set_len(0).is_ok() {
+            let _ = f.seek(SeekFrom::Start(0));
+        } else if let Ok(end) = f.seek(SeekFrom::End(0)) {
+            LOG_SIZE.store(end, Ordering::Relaxed);
+        }
         let _ = LOG.set(Mutex::new(f));
     }
     let epoch = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -156,7 +187,7 @@ fn init_log(app: &AppHandle) {
         tauri::webview_version().unwrap_or_default(),
         user_agent(),
         browser_args(),
-        flag("SCD_BLOCK"),
+        opt_in("SCD_BLOCK"),
         flag("SCD_MEMLOW"),
         path.display()
     ));
@@ -191,7 +222,8 @@ fn user_agent() -> Option<String> {
 }
 
 fn open_external(app: &AppHandle, url: &Url) {
-    if url_policy::is_web(url) {
+    // mailto: открывает почтовую программу; раньше такие ссылки молча терялись
+    if url_policy::is_web(url) || url.scheme() == "mailto" {
         log(&format!("external: {url}"));
         let _ = app.opener().open_url(url.as_str(), None::<&str>);
     }
@@ -273,7 +305,7 @@ fn create_main(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> {
     let w = b.build()?;
     #[cfg(windows)]
     {
-        if flag("SCD_BLOCK") {
+        if opt_in("SCD_BLOCK") {
             webview_tuning::install_blocker(&w);
         }
         if !visible && flag("SCD_MEMLOW") {
@@ -293,6 +325,11 @@ fn create_main(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> {
         // свернули / развернули — показать или спрятать мини-плеер («Показывать, когда окно свёрнуто в панель задач»)
         WindowEvent::Resized(_) => update_widget_visibility(&a),
         WindowEvent::ThemeChanged(_) => apply_widget_config(&a),
+        WindowEvent::Focused(false) => {
+            if let Ok(mut b) = MAIN_BLUR.lock() {
+                *b = Some(Instant::now());
+            }
+        }
         _ => {}
     });
     Ok(w)
@@ -324,10 +361,108 @@ fn hide_main(app: &AppHandle) {
     update_widget_visibility(app);
 }
 
+/// Левый клик по значку в трее: спрятать окно, только если оно на виду и только что было активным.
+/// Свёрнутое или закрытое другими окнами — показать.
+fn toggle_main(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("main") else { return };
+    let visible = w.is_visible().unwrap_or(false);
+    let minimized = w.is_minimized().unwrap_or(false);
+    let just_blurred = MAIN_BLUR.lock().ok().and_then(|b| *b).is_some_and(|at| at.elapsed() < Duration::from_millis(400));
+    let active = w.is_focused().unwrap_or(false) || just_blurred;
+    if visible && !minimized && active { hide_main(app) } else { show_main(app) }
+}
+
 fn quit(app: &AppHandle) {
     QUITTING.store(true, Ordering::Relaxed);
     log("quit");
+    store().flush(); // отложенная запись настроек могла не успеть
     app.exit(0);
+}
+
+// ---------- Одна копия программы ----------
+
+/// %APPDATA%\SoundCloud Desktop — тот же каталог, что у настроек. Нужен до запуска Tauri, поэтому из окружения.
+fn data_dir_early() -> PathBuf {
+    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("SoundCloud Desktop")
+}
+
+/// Файл-просьба «покажи окно» от второй копии программы.
+fn show_request_path() -> PathBuf {
+    data_dir_early().join("show.request")
+}
+
+static INSTANCE_LOCK: OnceLock<File> = OnceLock::new();
+
+/// true — это единственная копия. Замок — файл, открытый без совместного доступа:
+/// Windows сама отпускает его, когда процесс завершается, даже аварийно.
+fn single_instance(start_hidden: bool) -> bool {
+    let dir = data_dir_early();
+    let _ = std::fs::create_dir_all(&dir);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        match OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(dir.join("instance.lock")) {
+            Ok(f) => {
+                let _ = INSTANCE_LOCK.set(f);
+                let _ = std::fs::remove_file(show_request_path()); // старая просьба от прошлого запуска
+            }
+            // 32 = ERROR_SHARING_VIOLATION: файл держит уже работающая копия
+            Err(e) if e.raw_os_error() == Some(32) => {
+                if !start_hidden {
+                    let _ = std::fs::write(show_request_path(), b"show");
+                }
+                return false;
+            }
+            Err(_) => {} // не смогли создать замок — работаем без него
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = start_hidden;
+    true
+}
+
+/// Фоновый сторож, раз в 300 мс:
+/// - вторая копия программы оставляет файл-просьбу показать окно;
+/// - Win+D кладёт рабочий стол поверх обычных окон. Пока рабочий стол на переднем плане, мини-плеер
+///   поднимается поверх, даже если «Поверх всех окон» выключено, а потом возвращается в обычный режим.
+fn start_watchdog(app: AppHandle) {
+    std::thread::spawn(move || {
+        let request = show_request_path();
+        #[cfg(windows)]
+        let (mut was_desktop, mut temp_top) = (false, false);
+        while !quitting() {
+            std::thread::sleep(Duration::from_millis(300));
+            if request.exists() {
+                let _ = std::fs::remove_file(&request);
+                log("second instance asked to show the window");
+                let a = app.clone();
+                let _ = app.run_on_main_thread(move || show_main(&a));
+            }
+            #[cfg(windows)]
+            {
+                let class = win32::foreground().1;
+                let desktop = class == "WorkerW" || class == "Progman";
+                if desktop == was_desktop {
+                    continue;
+                }
+                was_desktop = desktop;
+                if !desktop && !temp_top {
+                    continue; // ушли с рабочего стола, а плеер и так был поверх всех окон
+                }
+                temp_top = desktop && !store().bool("widgetOnTop");
+                let a = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    let widget = a.get_webview_window("widget").filter(|w| w.is_visible().unwrap_or(false));
+                    let Some(h) = widget.and_then(|w| hwnd_of(&w)) else { return };
+                    if desktop {
+                        win32::raise_topmost(h);
+                    } else if !store().bool("widgetOnTop") {
+                        win32::drop_topmost(h);
+                    }
+                });
+            }
+        }
+    });
 }
 
 // ---------- Мини-плеер ----------
@@ -335,7 +470,8 @@ fn quit(app: &AppHandle) {
 /// Логический размер окна: карточка + 4px прозрачного поля с каждой стороны, с учётом масштаба.
 fn widget_size() -> (f64, f64) {
     let (w, h) = if store().str("widgetSize") == "compact" { (320.0, 72.0) } else { (384.0, 116.0) };
-    let k = store().num("widgetScale", 100.0) / 100.0;
+    // границы на случай испорченного settings.json: окно нулевого размера не создаётся
+    let k = (store().num("widgetScale", 100.0) / 100.0).clamp(0.5, 2.0);
     ((w * k).round(), (h * k).round())
 }
 
@@ -372,6 +508,8 @@ fn widget_theme(app: &AppHandle) -> String {
             let dark = app.get_webview_window("main").and_then(|w| w.theme().ok()).map(|t| t == Theme::Dark).unwrap_or(true);
             if dark { "dark" } else { "light" }.into()
         }
+        // цвет по обложке в этой версии ещё не сделан (см. UNSUPPORTED): обычная тёмная тема
+        "art" => "dark".into(),
         other => other.to_string(),
     }
 }
@@ -513,7 +651,10 @@ fn show_widget(app: &AppHandle) {
     #[cfg(not(windows))]
     let _ = w.show();
     let _ = app.emit_to("widget", "config", widget_config(app));
-    let _ = app.emit_to("widget", "state", PLAYER.lock().map(|p| p.clone()).unwrap_or_default());
+    // пока страница SoundCloud ничего не сообщила, состояния нет: пустое не шлём
+    if let Some(state) = PLAYER.lock().ok().map(|p| p.clone()).filter(|p| !p.is_null()) {
+        let _ = app.emit_to("widget", "state", state);
+    }
     log("widget shown");
 }
 
@@ -657,7 +798,8 @@ fn open_settings(app: &AppHandle) {
     if SETTINGS_OPENING.swap(true, Ordering::SeqCst) {
         return; // двойной клик по пункту меню
     }
-    let dark = widget_theme(app) != "light" || store().str("widgetTheme") == "art";
+    // страница настроек следует теме системы (prefers-color-scheme), фон окна тоже
+    let dark = app.get_webview_window("main").and_then(|w| w.theme().ok()).map(|t| t == Theme::Dark).unwrap_or(true);
     let bg = if dark { Color(0x14, 0x14, 0x15, 0xff) } else { Color(0xfa, 0xfa, 0xfa, 0xff) };
     let a = app.clone();
     // WebView2 на Windows: окно, созданное прямо в главном потоке из обработчика команды или меню,
@@ -693,6 +835,7 @@ fn settings_payload() -> Value {
         "strings": dict()[lang()],
         "version": env!("CARGO_PKG_VERSION"),
         "hotkeyFailed": [],
+        "unsupported": UNSUPPORTED,
     })
 }
 
@@ -706,8 +849,14 @@ fn set_setting(app: &AppHandle, key: &str, value: Value) {
         if let Some(w) = app.get_webview_window("settings") {
             let _ = w.set_title(&t("settingsTitle"));
         }
+        #[cfg(windows)]
+        {
+            let labels = thumbar_labels();
+            let _ = app.run_on_main_thread(move || win32::thumbar_set_labels(labels));
+        }
     }
-    // горячие клавиши, автозапуск и Discord прототип пока только сохраняет (этапы 6–7 плана)
+    // горячие клавиши, автозапуск и Discord пока только сохраняются (этапы 6–7 плана);
+    // страница настроек их не показывает, см. UNSUPPORTED
     if key.starts_with("widget") || key == "language" {
         apply_widget_config(app);
         update_widget_visibility(app);
@@ -762,17 +911,30 @@ fn player_event(app: AppHandle, state: Value) {
     let title = state["title"].as_str().unwrap_or("");
     let artist = state["artist"].as_str().unwrap_or("");
     let d = &state["diag"];
-    log(&format!(
-        "state beat={} gap={}ms hidden={} mainVisible={} playing={playing} pos={:.0}/{:.0} vol={} blocked={} \"{title}\"",
-        d["beat"],
-        d["maxGap"],
-        d["hidden"],
-        is_visible(&app, "main"),
-        state["pos"].as_f64().unwrap_or(0.0),
-        state["dur"].as_f64().unwrap_or(0.0),
-        state["volume"],
-        BLOCKED_COUNT.load(Ordering::Relaxed)
-    ));
+    // в журнал — смена трека или паузы и отметка раз в минуту, а не каждая секунда
+    let changed = LOGGED_STATE
+        .lock()
+        .map(|mut last| {
+            let changed = last.0 != title || last.1 != playing;
+            if changed {
+                *last = (title.to_string(), playing);
+            }
+            changed
+        })
+        .unwrap_or(false);
+    if changed || d["beat"].as_u64().unwrap_or(0) % 60 == 0 {
+        log(&format!(
+            "state beat={} gap={}ms hidden={} mainVisible={} playing={playing} pos={:.0}/{:.0} vol={} blocked={} \"{title}\"",
+            d["beat"],
+            d["maxGap"],
+            d["hidden"],
+            is_visible(&app, "main"),
+            state["pos"].as_f64().unwrap_or(0.0),
+            state["dur"].as_f64().unwrap_or(0.0),
+            state["volume"],
+            BLOCKED_COUNT.load(Ordering::Relaxed)
+        ));
+    }
 
     // заголовок окна без «▶»
     let page_title = state["pageTitle"].as_str().unwrap_or("").trim_start_matches('▶').trim().to_string();
@@ -799,11 +961,6 @@ fn player_event(app: AppHandle, state: Value) {
         update_widget_visibility(&app);
     }
 
-    let mut state = state;
-    if store().str("widgetTheme") == "art" {
-        // цвет по обложке — этап 4 плана; пока нейтральный тёмный
-        state["artColor"] = json!({ "r": 40, "g": 40, "b": 44 });
-    }
     let _ = app.emit_to("widget", "state", &state);
     if let Ok(mut p) = PLAYER.lock() {
         *p = state;
@@ -848,8 +1005,18 @@ fn widget_cmd(app: AppHandle, cmd: String, arg: Value) {
     }
 }
 
+/// Подписи кнопок на превью в панели задач: назад, играть, пауза, вперёд.
+#[cfg(windows)]
+fn thumbar_labels() -> [String; 4] {
+    [t("prev"), t("play"), t("pause"), t("next")]
+}
+
 fn main() {
     let start_hidden = std::env::args().any(|a| a == "--hidden");
+    // вторая копия не запускается: просит уже работающую показать окно и выходит
+    if !single_instance(start_hidden) {
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
@@ -873,11 +1040,12 @@ fn main() {
             let main = create_main(&handle, !start_hidden)?;
             #[cfg(windows)]
             if let Some(h) = hwnd_of(&main) {
-                win32::install_thumbar(h, handle.clone());
+                win32::install_thumbar(h, handle.clone(), thumbar_labels());
             }
             create_widget(&handle)?;
             menu::create(&handle, &browser_args())?;
             update_widget_visibility(&handle);
+            start_watchdog(handle.clone());
 
             TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().cloned().expect("icon"))
@@ -886,9 +1054,7 @@ fn main() {
                     let TrayIconEvent::Click { button, button_state: MouseButtonState::Up, .. } = e else { return };
                     let app = tray.app_handle();
                     match button {
-                        MouseButton::Left => {
-                            if is_visible(app, "main") { hide_main(app) } else { show_main(app) }
-                        }
+                        MouseButton::Left => toggle_main(app),
                         MouseButton::Right => show_menu(app, tray_menu_items(app)),
                         _ => {}
                     }

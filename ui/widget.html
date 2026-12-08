@@ -309,6 +309,7 @@
 
   sc.onConfig(applyConfig);
   sc.onState((s) => {
+    if (!s) return; // состояния ещё нет (страница SoundCloud не загрузилась)
     S = s; posBase = s.pos || 0; posAt = performance.now();
     render();
     kick();

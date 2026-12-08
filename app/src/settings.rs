@@ -123,6 +123,11 @@ impl Store {
         true
     }
 
+    /// Записать сразу (перед выходом: отложенная запись могла не успеть).
+    pub fn flush(&self) {
+        self.save();
+    }
+
     fn save(&self) {
         let Ok(text) = self.data.lock().map(|d| serde_json::to_string_pretty(&*d).unwrap_or_default()) else { return };
         // сначала во временный файл: обрыв посреди записи не портит настройки

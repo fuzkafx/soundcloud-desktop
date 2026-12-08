@@ -10,35 +10,6 @@
   };
   const q = (s) => document.querySelector(s);
 
-  // диагностика прототипа: ошибки play() (NotAllowedError = блокировка автовоспроизведения)
-  const mediaErrors = [];
-  const origPlay = HTMLMediaElement.prototype.play;
-  HTMLMediaElement.prototype.play = function (...args) {
-    const p = origPlay.apply(this, args);
-    if (p && p.catch) p.catch((e) => { mediaErrors.push(`${e.name}: ${e.message}`.slice(0, 160)); });
-    return p;
-  };
-  // диагностика прототипа: ошибки страницы и запросов к медиа
-  const pageErrors = [];
-  const note = (s) => { pageErrors.push(String(s).slice(0, 200)); if (pageErrors.length > 20) pageErrors.shift(); };
-  const origErr = console.error;
-  console.error = function (...a) { note('console: ' + a.map((x) => (x && x.message) || x).join(' ')); return origErr.apply(this, a); };
-  window.addEventListener('error', (e) => note('error: ' + e.message));
-  window.addEventListener('unhandledrejection', (e) => note('rejection: ' + ((e.reason && (e.reason.name + ' ' + e.reason.message)) || e.reason)));
-  const origFetch = window.fetch;
-  window.fetch = function (input, init) {
-    const u = String((input && input.url) || input);
-    return origFetch.call(this, input, init).then((r) => {
-      if (/media|stream|playback|\.m3u8|cf-hls|sndcdn/.test(u) || !r.ok) note(`fetch ${r.status} ${u.split('?')[0]}`);
-      return r;
-    }, (e) => { note(`fetch FAIL ${u.split('?')[0]} ${e}`); throw e; });
-  };
-  const origOpen = XMLHttpRequest.prototype.open;
-  XMLHttpRequest.prototype.open = function (m, u, ...rest) {
-    const url = String(u);
-    this.addEventListener('loadend', () => { if (/media|stream|playback|\.m3u8|cf-hls|sndcdn/.test(url) || this.status >= 400 || this.status === 0) note(`xhr ${this.status} ${url.split('?')[0]}`); });
-    return origOpen.call(this, m, u, ...rest);
-  };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function readState() {
@@ -164,7 +135,9 @@
   // Без входа сайт в ответ на play / like открывает окно входа на скрытой странице — просим показать окно.
   // Окно входа (2026): div.modal.auth-modal с iframe secure.soundcloud.com/web-auth.
   // offsetParent для него всегда null (position: fixed), поэтому видимость — по размеру и стилям.
-  const LOGIN_MODAL = '.auth-modal, .webAuthContainerWrapper, iframe[src*="secure.soundcloud.com/web-auth"], .modal';
+  // Только окно входа: общий класс .modal есть и у других окон сайта (поделиться, плейлист),
+  // и из-за него главное окно выскакивало бы при обычном нажатии «играть».
+  const LOGIN_MODAL = '.auth-modal, .webAuthContainerWrapper, iframe[src*="secure.soundcloud.com/web-auth"]';
   const isShown = (el) => {
     const r = el.getBoundingClientRect();
     if (r.width < 1 || r.height < 1) return false;
@@ -186,26 +159,7 @@
   window.__scd = {
     cmd(name, arg) {
       switch (name) {
-        case 'play': {
-          const btn = q('.playControls__play, .playControl');
-          const before = readState().playing;
-          if (btn) btn.click();
-          after(150);
-          checkLoginModal();
-          // диагностика прототипа: нажалась ли кнопка и что с воспроизведением через 1.5 с
-          setTimeout(() => signal('diag play ' + JSON.stringify({
-            found: !!btn, cls: btn ? btn.className : '', before, after: readState().playing,
-            hidden: document.hidden, vis: document.visibilityState, focus: document.hasFocus(),
-            activated: !!(navigator.userActivation && navigator.userActivation.hasBeenActive),
-            media: [...document.querySelectorAll('audio, video')].map((m) => ({ paused: m.paused, rs: m.readyState, err: m.error && m.error.code })),
-            login: loginModalOpen(),
-            mediaErrors: mediaErrors.splice(0),
-            pageErrors: pageErrors.splice(0),
-            mse: typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported('audio/mp4; codecs="mp4a.40.2"'),
-            eme: typeof navigator.requestMediaKeySystemAccess === 'function',
-          })), 1500);
-          break;
-        }
+        case 'play': click('.playControls__play, .playControl'); after(150); checkLoginModal(); break;
         case 'next': click('.skipControl__next'); after(400); checkLoginModal(); break;
         case 'prev': click('.skipControl__previous'); after(400); checkLoginModal(); break;
         case 'shuffle': click('.shuffleControl'); after(150); break;
