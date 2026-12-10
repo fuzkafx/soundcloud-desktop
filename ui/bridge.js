@@ -9,13 +9,17 @@
   const subscribed = () => Promise.all(subscriptions);
 
   // мини-плеер (widget-preload.js)
+  const configFns = [];
   window.sc = {
     send: async (cmd, arg) => {
       if (cmd === 'ready') await subscribed();
-      return invoke('widget_cmd', { cmd, arg: arg === undefined ? null : arg });
+      const r = await invoke('widget_cmd', { cmd, arg: arg === undefined ? null : arg });
+      // на 'ready' настройки приходят прямо в ответе
+      if (cmd === 'ready' && r) configFns.forEach((fn) => fn(r));
+      return r;
     },
     onState: (fn) => on('state', fn),
-    onConfig: (fn) => on('config', fn),
+    onConfig: (fn) => { configFns.push(fn); on('config', fn); },
   };
 
   // настройки (settings-preload.js)

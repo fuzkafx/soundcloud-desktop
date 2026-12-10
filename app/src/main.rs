@@ -1333,8 +1333,10 @@ fn page_signal(app: AppHandle, kind: String) {
 }
 
 /// Команды мини-плеера (то же, что ipcMain.on('widget') в Electron-версии).
+/// На "ready" возвращает настройки мини-плеера прямо в ответе: событие, отправленное сразу после
+/// загрузки страницы, могло потеряться, и спрятанный плеер оставался без настроек.
 #[tauri::command]
-fn widget_cmd(app: AppHandle, cmd: String, arg: Value) {
+fn widget_cmd(app: AppHandle, cmd: String, arg: Value) -> Value {
     #[cfg(windows)]
     {
         // проверка п.4: при клике по мини-плееру на переднем плане должно остаться прежнее окно
@@ -1351,11 +1353,12 @@ fn widget_cmd(app: AppHandle, cmd: String, arg: Value) {
         }
         "menu" => show_menu(&app, widget_menu_items()),
         "ready" => {
-            let _ = app.emit_to("widget", "config", widget_config(&app));
             player_cmd(&app, "sync", Value::Null);
+            return widget_config(&app);
         }
         _ => {}
     }
+    Value::Null
 }
 
 /// Подписи кнопок на превью в панели задач: назад, играть, пауза, вперёд.
