@@ -108,6 +108,8 @@ static LAST_BEAT: Mutex<Option<Instant>> = Mutex::new(None);
 static LAST_LOAD: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 /// Страница не отвечает: нет сети, зависла или упала. Мини-плеер пишет «Нет соединения».
 static OFFLINE: AtomicBool = AtomicBool::new(false);
+/// Мы сами перезагрузили замолчавшую страницу и ждём ответа.
+static RELOADED_BY_US: AtomicBool = AtomicBool::new(false);
 /// Окно было развёрнуто на весь экран, а программа запущена в трей: развернуть при первом показе.
 static PENDING_MAXIMIZE: AtomicBool = AtomicBool::new(false);
 /// Положение и размер главного окна в обычном (не развёрнутом) виде, логические пиксели: x, y, ширина, высота.
@@ -690,7 +692,8 @@ fn start_watchdog(app: AppHandle) {
 
 /// Страница SoundCloud шлёт состояние плеера не реже раза в 5 секунд. Тишина значит, что страница
 /// не загрузилась (нет сети), зависла или упал её процесс: мини-плеер пишет «Нет соединения»,
-/// а страница перезагружается — сразу и потом раз в полминуты, пока не ответит.
+/// а страница перезагружается — сразу и потом снова, пока не ответит. Если и перезагрузка
+/// не закончилась за 90 секунд, процесс страницы завис намертво: пересоздаём главное окно.
 fn page_watch(app: &AppHandle) {
     let beat = LAST_BEAT.lock().ok().and_then(|b| *b);
     let Some((load_at, loaded)) = LAST_LOAD.lock().ok().and_then(|l| *l) else { return };
@@ -725,9 +728,54 @@ fn page_watch(app: &AppHandle) {
             let _ = app.run_on_main_thread(|| win32::thumbar_set_playing(false));
         }
     }
+    if !loaded && RELOADED_BY_US.load(Ordering::Relaxed) {
+        let a = app.clone();
+        let _ = app.run_on_main_thread(move || recreate_main(&a));
+        return;
+    }
     let target = url.filter(url_policy::is_soundcloud).unwrap_or_else(|| HOME.parse().unwrap());
     log(&format!("page is silent (offline or hung), reloading {target}"));
+    RELOADED_BY_US.store(true, Ordering::Relaxed);
     let _ = w.navigate(target);
+}
+
+/// Пересоздать главное окно с новым процессом страницы; видимость, размер и положение сохраняются.
+fn recreate_main(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("main") else { return };
+    let visible = w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false);
+    log(&format!("page is hung, recreating the main window (visible={visible})"));
+    save_window_state(app);
+    RELOADED_BY_US.store(false, Ordering::Relaxed);
+    let _ = w.destroy();
+    let a = app.clone();
+    // WebView2: окно, созданное прямо в главном потоке из обработчика, подвешивает цикл сообщений (см. open_settings)
+    std::thread::spawn(move || {
+        for _ in 0..50 {
+            if a.get_webview_window("main").is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        PLAYING.store(false, Ordering::Relaxed);
+        if let Ok(mut t) = PAGE_TITLE.lock() {
+            t.clear();
+        }
+        match create_main(&a, visible) {
+            Ok(_) => {
+                #[cfg(windows)]
+                {
+                    let a2 = a.clone();
+                    let _ = a.run_on_main_thread(move || {
+                        if let Some(h) = a2.get_webview_window("main").and_then(|w| hwnd_of(&w)) {
+                            win32::install_thumbar(h, a2.clone(), thumbar_labels());
+                        }
+                    });
+                }
+                log("main window recreated");
+            }
+            Err(e) => log(&format!("main window recreate failed: {e}")),
+        }
+    });
 }
 
 // ---------- Мини-плеер ----------
@@ -1206,6 +1254,7 @@ fn player_event(app: AppHandle, state: Value) {
     if let Ok(mut b) = LAST_BEAT.lock() {
         *b = Some(Instant::now());
     }
+    RELOADED_BY_US.store(false, Ordering::Relaxed);
     if OFFLINE.swap(false, Ordering::Relaxed) {
         log("page is responding again");
     }
