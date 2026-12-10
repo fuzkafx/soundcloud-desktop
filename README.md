@@ -32,13 +32,14 @@ Unofficial desktop client for [soundcloud.com](https://soundcloud.com) on Window
 
 ### Установка
 
-1. Скачайте `SoundCloud.exe` со страницы [Releases](https://github.com/fuzkafx/soundcloud-desktop/releases/latest). Установка не нужна: положите файл в любую папку, например `%LOCALAPPDATA%\Programs\SoundCloud`, и запустите. Нужен WebView2, он уже есть в Windows 10 и 11.
+1. Скачайте `SoundCloud-Desktop-Setup-<версия>.exe` со страницы [Releases](https://github.com/fuzkafx/soundcloud-desktop/releases/latest) и запустите. Установщик не просит прав администратора, ставит программу только для вас и добавляет ярлык в меню «Пуск» (на рабочий стол — нет). Версию 1.x он удалит сам, настройки сохранятся. Нужен WebView2, он уже есть в Windows 10 и 11.
+   Без установки: скачайте `SoundCloud.exe`, положите в любую папку и запустите.
 2. Windows SmartScreen может предупредить, что издатель неизвестен (у программы нет платной подписи): нажмите «Подробнее» → «Выполнить в любом случае».
 3. Войдите в свой аккаунт SoundCloud в окне программы. Вход сохраняется.
 
 Чтобы закрепить на панели задач, нажмите правой кнопкой на значок запущенной программы → «Закрепить на панели задач».
 
-Версия 2.x переписана на Rust (Tauri) и занимает в разы меньше места и памяти. Discord-статус, глобальные горячие клавиши и автозапуск в ней пока не работают. Если они нужны, возьмите установщик версии [1.0.11](https://github.com/fuzkafx/soundcloud-desktop/releases/tag/v1.0.11) на Electron.
+Версия 2.x переписана на Rust (Tauri): умеет всё то же, что 1.x на Electron, но занимает в разы меньше места.
 
 ### Возможности
 
@@ -88,13 +89,14 @@ Unofficial desktop client for [soundcloud.com](https://soundcloud.com) on Window
 
 ### Install
 
-1. Download `SoundCloud.exe` from [Releases](https://github.com/fuzkafx/soundcloud-desktop/releases/latest). No installation needed: put it in any folder, for example `%LOCALAPPDATA%\Programs\SoundCloud`, and run it. It needs WebView2, which Windows 10 and 11 already have.
+1. Download `SoundCloud-Desktop-Setup-<version>.exe` from [Releases](https://github.com/fuzkafx/soundcloud-desktop/releases/latest) and run it. The installer needs no administrator rights, installs for your account only and adds a Start menu shortcut (no desktop icon). It removes version 1.x for you and keeps your settings. It needs WebView2, which Windows 10 and 11 already have.
+   No install: download `SoundCloud.exe`, put it in any folder and run it.
 2. Windows SmartScreen may warn about an unknown publisher (the app is not code-signed): click "More info" → "Run anyway".
 3. Sign in to SoundCloud inside the app. The session is kept between launches.
 
 To pin it, right-click the running app's taskbar icon → "Pin to taskbar".
 
-Version 2.x is rewritten in Rust (Tauri) and takes far less disk space and memory. The Discord status, global hotkeys and start with Windows do not work in it yet. If you need them, use the Electron installer of [1.0.11](https://github.com/fuzkafx/soundcloud-desktop/releases/tag/v1.0.11).
+Version 2.x is rewritten in Rust (Tauri): it does everything 1.x on Electron did, in a fraction of the disk space.
 
 ### Features
 
@@ -156,13 +158,15 @@ Releases are also built automatically by GitHub Actions when a `v*` tag is pushe
 
 ## Privacy / Приватность
 
-This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. It only loads soundcloud.com (and the sign-in pages you choose); what SoundCloud collects is covered by the [SoundCloud privacy policy](https://soundcloud.com/pages/privacy). Settings and your session are stored locally in `%APPDATA%\SoundCloud Desktop`.
+This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. It only loads soundcloud.com (and the sign-in pages you choose); what SoundCloud collects is covered by the [SoundCloud privacy policy](https://soundcloud.com/pages/privacy). Settings are stored locally in `%APPDATA%\SoundCloud Desktop`, your session and cache in `%LOCALAPPDATA%\com.github.soundcloud-desktop`.
 
-Программа ничего не отправляет никуда, кроме самого soundcloud.com и выбранной вами страницы входа. Настройки и вход хранятся только на вашем компьютере в `%APPDATA%\SoundCloud Desktop`.
+Программа ничего не отправляет никуда, кроме самого soundcloud.com и выбранной вами страницы входа. Всё хранится только на вашем компьютере: настройки в `%APPDATA%\SoundCloud Desktop`, вход и кэш в `%LOCALAPPDATA%\com.github.soundcloud-desktop`.
 
 ## Uninstall / Удаление
 
-Windows Settings → Apps → SoundCloud Desktop → Uninstall. / Параметры Windows → Приложения → SoundCloud Desktop → Удалить.
+Windows Settings → Apps → SoundCloud Desktop → Uninstall. By default it removes everything: the program, the Start menu shortcut, autostart, settings, sign-in data and logs. Untick "Settings, sign-in data…" to keep them.
+
+Параметры Windows → Приложения → SoundCloud Desktop → Удалить. По умолчанию удаляется всё: программа, ярлык в «Пуске», автозапуск, настройки, данные входа и журналы. Чтобы их сохранить, снимите галочку «Настройки, данные входа…».
 
 ## License
 

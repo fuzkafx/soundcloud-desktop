@@ -24,20 +24,11 @@ jobs:
       # Reuses compiled dependencies between runs: the first build takes ~10 min, later ones a few
       - uses: Swatinem/rust-cache@v2
 
-      # TEMP: new dependencies — let cargo add them to Cargo.lock and keep the file
-      - name: Update lockfile
-        run: cargo fetch
-
-      - uses: actions/upload-artifact@v5
-        with:
-          name: lockfile
-          path: Cargo.lock
-
       - name: Test
-        run: cargo test -p soundcloud-desktop
+        run: cargo test -p soundcloud-desktop --locked
 
       - name: Build
-        run: cargo build --release -p soundcloud-desktop
+        run: cargo build --release -p soundcloud-desktop --locked
 
       - name: Name the exe
         shell: bash
@@ -56,9 +47,10 @@ jobs:
             choco install nsis -y --no-progress
             $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
           }
-          $out = Join-Path $PWD 'out'
-          & $makensis /V2 /INPUTCHARSET UTF8 "/DVERSION=$ver" "/DVIVERSION=$num" `
-            "/DEXE_PATH=$out/SoundCloud.exe" "/DOUTFILE=$out/SoundCloud-Desktop-Setup-$ver.exe" installer/installer.nsi
+          # NSIS понимает только обратные косые черты в путях
+          $exe = Join-Path $PWD 'out\SoundCloud.exe'
+          $setup = Join-Path $PWD "out\SoundCloud-Desktop-Setup-$ver.exe"
+          & $makensis /V2 /INPUTCHARSET UTF8 "/DVERSION=$ver" "/DVIVERSION=$num" "/DEXE_PATH=$exe" "/DOUTFILE=$setup" installer\installer.nsi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-ChildItem out | Format-Table Name, Length
 

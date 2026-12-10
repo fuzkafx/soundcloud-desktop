@@ -282,6 +282,8 @@ Section "un.$(UnProgram)" UnProgram
   Delete "$APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\StartMenu\SoundCloud.lnk"
   DeleteRegValue HKCU "${RUNKEY}" "${RUNVALUE}"
   DeleteRegValue HKCU "${APPROVEDKEY}" "${RUNVALUE}"
+  DeleteRegValue HKCU "${RUNKEY}" "electron.app.SoundCloud Desktop"
+  DeleteRegValue HKCU "${APPROVEDKEY}" "electron.app.SoundCloud Desktop"
   DeleteRegKey HKCU "${UNKEY}"
   DeleteRegKey HKCU "${APPKEY}"
 SectionEnd
