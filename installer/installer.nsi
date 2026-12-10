@@ -280,6 +280,8 @@ Section "un.$(UnProgram)" UnProgram
   ; ярлык, закреплённый на панели задач или в «Пуске»
   Delete "$APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\SoundCloud.lnk"
   Delete "$APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\StartMenu\SoundCloud.lnk"
+  Delete "$APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\SoundCloud Desktop.lnk"
+  Delete "$APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\StartMenu\SoundCloud Desktop.lnk"
   DeleteRegValue HKCU "${RUNKEY}" "${RUNVALUE}"
   DeleteRegValue HKCU "${APPROVEDKEY}" "${RUNVALUE}"
   DeleteRegValue HKCU "${RUNKEY}" "electron.app.SoundCloud Desktop"
