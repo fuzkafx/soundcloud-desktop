@@ -52,19 +52,19 @@ const I18N: &str = include_str!("../../ui/i18n.json");
 ///   msWebOOUI, msPdfOOUI, msSmartScreenProtection — значения wry по умолчанию (сбрасываются, если задать свои);
 ///   SpareRendererForSitePerProcess — не держать запасной процесс страницы.
 /// - autoplay / background / occluded: звук из трея и мини-плеера, скрытая страница не засыпает.
-/// - Экономия памяти (замеры в docs/rust-rewrite-plan.md, вариант F, ~450 → ~280 МБ):
-///   без процесса видеокарты (рисование на процессоре), облегчённый V8 без оптимизирующего JIT,
-///   все страницы в одном процессе (без изоляции сайтов).
+///
+/// Флаги экономии памяти из прототипа (вариант F в docs/rust-rewrite-plan.md) убраны: они ломали вход.
+/// - `--renderer-process-limit=1` (все страницы в одном процессе): окно входа Google / Facebook / Apple
+///   создаётся, пока страница SoundCloud ждёт его внутри window.open, а создать его некому — единственный
+///   процесс занят ожиданием. Окно оставалось пустым (about:blank), страница SoundCloud зависала.
+/// - `--js-flags=--lite-mode` выключает JIT, а с ним и WebAssembly; `--disable-gpu` даёт программную
+///   отрисовку WebGL. Проверки «вы не робот» у SoundCloud и Google видят в этом признаки бота.
+/// - `--disable-site-isolation-trials`: окна входа делили процесс со сторонними скриптами сайта.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,SpareRendererForSitePerProcess \
     --autoplay-policy=no-user-gesture-required \
     --disable-background-timer-throttling \
     --disable-renderer-backgrounding \
-    --disable-backgrounding-occluded-windows \
-    --disable-gpu \
-    --disable-gpu-compositing \
-    --js-flags=--lite-mode \
-    --renderer-process-limit=1 \
-    --disable-site-isolation-trials";
+    --disable-backgrounding-occluded-windows";
 
 /// Флаги эксперимента: SCD_EXTRA_ARGS добавляет аргументы движка, SCD_MEMLOW=0 выключает режим пониженной памяти,
 /// SCD_BLOCK=1 включает блокировку аналитики и рекламы (по умолчанию сайт не трогаем).
@@ -206,18 +206,21 @@ fn is_visible(app: &AppHandle, label: &str) -> bool {
     app.get_webview_window(label).and_then(|w| w.is_visible().ok()).unwrap_or(false)
 }
 
-/// SCD_UA=default — UA WebView2 как есть; SCD_UA=<строка> — своя строка; иначе UA обычного Chrome той же версии.
+/// По умолчанию — UA самого WebView2 (обычный Microsoft Edge). Подмена на Chrome ломала вход:
+/// строка говорила «Chrome», а заголовки Sec-CH-UA и navigator.userAgentData — «Microsoft Edge WebView2».
+/// Такое расхождение проверки Google и SoundCloud считают признаком бота.
+/// SCD_UA=chrome — прежняя строка Chrome той же версии; SCD_UA=<строка> — своя строка.
 fn user_agent() -> Option<String> {
     match std::env::var("SCD_UA") {
-        Ok(v) if v == "default" => None,
-        Ok(v) if !v.is_empty() => Some(v),
-        _ => {
+        Ok(v) if v == "chrome" => {
             let ver = tauri::webview_version().unwrap_or_default();
             let major = ver.split('.').next().filter(|m| !m.is_empty()).unwrap_or("130");
             Some(format!(
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36"
             ))
         }
+        Ok(v) if !v.is_empty() && v != "default" => Some(v),
+        _ => None,
     }
 }
 
