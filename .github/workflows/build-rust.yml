@@ -1,8 +1,9 @@
 name: Build Rust version (2.x)
 
-# Builds SoundCloud.exe of the Rust (Tauri) version on GitHub's servers.
-# - Actions → "Build Rust version (2.x)" → Run workflow: builds and keeps the exe as a run artifact.
-# - Push a tag like v2.0.0 (or v2.0.0-beta.1) to also attach SoundCloud.exe to that release.
+# Builds the Rust (Tauri) version on GitHub's servers: the installer SoundCloud-Desktop-Setup-<version>.exe
+# (installer/installer.nsi, NSIS) and the portable SoundCloud.exe.
+# - Actions → "Build Rust version (2.x)" → Run workflow: builds and keeps both as run artifacts.
+# - Push a tag like v2.0.0 (or v2.0.0-beta.1) to also attach both to that release.
 #   Tags with a hyphen (alpha, beta) are published as pre-releases.
 on:
   push:
@@ -23,8 +24,20 @@ jobs:
       # Reuses compiled dependencies between runs: the first build takes ~10 min, later ones a few
       - uses: Swatinem/rust-cache@v2
 
+      # TEMP: new dependencies — let cargo add them to Cargo.lock and keep the file
+      - name: Update lockfile
+        run: cargo fetch
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: lockfile
+          path: Cargo.lock
+
+      - name: Test
+        run: cargo test -p soundcloud-desktop
+
       - name: Build
-        run: cargo build --release -p soundcloud-desktop --locked
+        run: cargo build --release -p soundcloud-desktop
 
       - name: Name the exe
         shell: bash
@@ -32,10 +45,29 @@ jobs:
           mkdir -p out
           cp target/release/soundcloud-desktop.exe out/SoundCloud.exe
 
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path app/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $num = ($ver -replace '-.*$', '') + '.0'
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          if (-not $makensis) { $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe' }
+          if (-not (Test-Path $makensis)) {
+            choco install nsis -y --no-progress
+            $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
+          }
+          $out = Join-Path $PWD 'out'
+          & $makensis /V2 /INPUTCHARSET UTF8 "/DVERSION=$ver" "/DVIVERSION=$num" `
+            "/DEXE_PATH=$out/SoundCloud.exe" "/DOUTFILE=$out/SoundCloud-Desktop-Setup-$ver.exe" installer/installer.nsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-ChildItem out | Format-Table Name, Length
+
       - uses: actions/upload-artifact@v5
         with:
           name: SoundCloud
-          path: out/SoundCloud.exe
+          path: |
+            out/SoundCloud.exe
+            out/SoundCloud-Desktop-Setup-*.exe
           if-no-files-found: error
 
       - name: Attach to release
@@ -48,4 +80,4 @@ jobs:
           pre=""
           case "$TAG" in *-*) pre="--prerelease" ;; esac
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "SoundCloud Desktop ${TAG#v}" --generate-notes $pre
-          gh release upload "$TAG" out/SoundCloud.exe --clobber
+          gh release upload "$TAG" out/SoundCloud-Desktop-Setup-*.exe out/SoundCloud.exe --clobber

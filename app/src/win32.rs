@@ -1,5 +1,6 @@
 //! Всё, что в Electron-версии делалось через koffi: стили окна мини-плеера,
-//! показ без фокуса и кнопки на превью в панели задач.
+//! показ без фокуса, кнопки на превью в панели задач; плюс сообщения Windows главному окну
+//! (смена мониторов, завершение работы).
 
 use std::{cell::RefCell, sync::OnceLock};
 
@@ -7,6 +8,7 @@ use tauri::AppHandle;
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
         System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
         UI::{
             Shell::{
@@ -15,9 +17,9 @@ use windows::{
             },
             WindowsAndMessaging::{
                 CreateIcon, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, HICON, HWND_NOTOPMOST,
-                HWND_TOPMOST, RegisterWindowMessageW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-                SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_COMMAND, WS_EX_APPWINDOW,
-                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+                HWND_TOPMOST, IsIconic, IsWindowVisible, RegisterWindowMessageW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+                WM_COMMAND, WM_DISPLAYCHANGE, WM_ENDSESSION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
             },
         },
     },
@@ -66,6 +68,21 @@ pub fn raise_topmost(h: isize) {
 pub fn drop_topmost(h: isize) {
     unsafe {
         let _ = SetWindowPos(hwnd(h), Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+/// Windows свернула, спрятала или «замаскировала» окно (так бывает после Win+D).
+/// Маскировку без рабочего стола на переднем плане не считаем: так Windows прячет окна других виртуальных столов.
+pub fn needs_restore(h: isize, desktop_foreground: bool) -> bool {
+    unsafe {
+        let w = hwnd(h);
+        if IsIconic(w).as_bool() || !IsWindowVisible(w).as_bool() {
+            return true;
+        }
+        let mut cloaked = 0u32;
+        desktop_foreground
+            && DwmGetWindowAttribute(w, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, 4).is_ok()
+            && cloaked != 0
     }
 }
 
@@ -177,7 +194,17 @@ impl Thumbar {
 }
 
 unsafe extern "system" fn subclass_proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
-    if TASKBAR_CREATED.get() == Some(&msg) {
+    if msg == WM_DISPLAYCHANGE {
+        // монитор отключили, сменили разрешение или масштаб — мини-плеер мог оказаться за краем
+        if let Some(app) = APP.get() {
+            crate::display_changed(app);
+        }
+    } else if msg == WM_ENDSESSION && wp.0 != 0 {
+        // выключение или выход из Windows: после ответа процесс завершат, сохраняем всё сразу
+        if let Some(app) = APP.get() {
+            crate::session_end(app);
+        }
+    } else if TASKBAR_CREATED.get() == Some(&msg) {
         THUMBAR.with(|t| {
             if let Some(t) = t.borrow_mut().as_mut() {
                 t.added = false; // Explorer перезапустился или кнопка создана заново

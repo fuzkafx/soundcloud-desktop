@@ -188,7 +188,8 @@
     if (c.dim) r.setProperty('--dim', c.dim / 100);
     r.setProperty('--acc', c.accent || '#ff5500');
     r.setProperty('--alpha', (c.opacity || 96) / 100);
-    if (c.theme !== 'art') { r.removeProperty('--bg-rgb'); }
+    applyArtColor();
+    if (c.theme === 'art') loadArtColor(S.art);
     // В компактном режиме кнопки переезжают в строку с названием
     const compact = c.size === 'compact';
     const host = compact ? $('ctlCompact') : $('ctl');
@@ -219,6 +220,39 @@
       box.classList.remove('noart');
     };
     img.onerror = () => { if (req === artReq) { lays.forEach((l) => l.classList.remove('on')); box.classList.add('noart'); } };
+    img.src = url;
+  }
+
+  // Тема «по обложке»: средний цвет обложки (картинка 16×16 на холсте). Обложки SoundCloud (sndcdn.com)
+  // отдаются с CORS, поэтому холст можно читать. Храним только последний цвет.
+  let artColor = null, artColorUrl = null;
+  function applyArtColor() {
+    const r = document.documentElement.style;
+    if (C.theme !== 'art' || !artColor) { r.removeProperty('--bg-rgb'); return; }
+    const k = 0.35; // затемняем цвет обложки, чтобы текст читался
+    r.setProperty('--bg-rgb', `${Math.round(artColor.r * k + 12)}, ${Math.round(artColor.g * k + 12)}, ${Math.round(artColor.b * k + 14)}`);
+  }
+  function loadArtColor(url) {
+    if ((url || null) === artColorUrl) return;
+    artColorUrl = url || null;
+    if (!url) { artColor = null; applyArtColor(); return; }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (url !== artColorUrl) return;
+      try {
+        const c = document.createElement('canvas'); c.width = c.height = 16;
+        const g = c.getContext('2d', { willReadFrequently: true });
+        g.drawImage(img, 0, 0, 16, 16);
+        const d = g.getImageData(0, 0, 16, 16).data;
+        let r = 0, gg = 0, b = 0;
+        for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; }
+        const n = d.length / 4;
+        artColor = { r: r / n, g: gg / n, b: b / n };
+      } catch { artColor = null; }
+      applyArtColor();
+    };
+    img.onerror = () => { if (url === artColorUrl) { artColor = null; applyArtColor(); } };
     img.src = url;
   }
 
@@ -259,10 +293,7 @@
     $('repeat').classList.toggle('one', s.repeat === 'one');
     document.querySelectorAll('.extra').forEach((e) => (e.hidden = !C.showExtra || !s.hasExtra));
     renderVolume();
-    if (C.theme === 'art' && s.artColor) {
-      const { r, g, b } = s.artColor, k = 0.35; // затемняем цвет обложки, чтобы текст читался
-      document.documentElement.style.setProperty('--bg-rgb', `${Math.round(r * k + 12)}, ${Math.round(g * k + 12)}, ${Math.round(b * k + 14)}`);
-    }
+    if (C.theme === 'art') loadArtColor(s.art);
     $('dur').textContent = fmt(s.dur);
   }
 

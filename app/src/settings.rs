@@ -61,6 +61,8 @@ pub struct Store {
     path: PathBuf,
     data: Mutex<Map<String, Value>>,
     generation: AtomicU64,
+    /// отложенная запись и запись перед выходом не должны писать временный файл одновременно
+    saving: Mutex<()>,
 }
 
 static STORE: OnceLock<Store> = OnceLock::new();
@@ -76,7 +78,7 @@ pub fn init(dir: PathBuf) -> &'static Store {
         {
             data.extend(saved);
         }
-        Store { path, data: Mutex::new(data), generation: AtomicU64::new(0) }
+        Store { path, data: Mutex::new(data), generation: AtomicU64::new(0), saving: Mutex::new(()) }
     })
 }
 
@@ -129,6 +131,7 @@ impl Store {
     }
 
     fn save(&self) {
+        let _guard = self.saving.lock();
         let Ok(text) = self.data.lock().map(|d| serde_json::to_string_pretty(&*d).unwrap_or_default()) else { return };
         // сначала во временный файл: обрыв посреди записи не портит настройки
         let tmp = self.path.with_extension("json.tmp");

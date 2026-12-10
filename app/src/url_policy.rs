@@ -47,6 +47,11 @@ pub fn is_internal(url: &Url) -> bool {
     INTERNAL_SUFFIXES.iter().any(|s| matches_suffix(&host, s)) || is_google_cctld(&host)
 }
 
+/// Сам SoundCloud (soundcloud.com и поддомены).
+pub fn is_soundcloud(url: &Url) -> bool {
+    url.host_str().is_some_and(|h| matches_suffix(&h.to_ascii_lowercase(), "soundcloud.com"))
+}
+
 pub fn is_web(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https")
 }
@@ -75,6 +80,14 @@ mod tests {
         ] {
             assert!(internal(u), "{u}");
         }
+    }
+
+    #[test]
+    fn soundcloud_detection() {
+        assert!(is_soundcloud(&Url::parse("https://soundcloud.com/discover").unwrap()));
+        assert!(is_soundcloud(&Url::parse("https://secure.soundcloud.com/x").unwrap()));
+        assert!(!is_soundcloud(&Url::parse("https://accounts.google.com/").unwrap()));
+        assert!(!is_soundcloud(&Url::parse("about:blank").unwrap()));
     }
 
     #[test]
