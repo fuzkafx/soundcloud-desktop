@@ -428,7 +428,7 @@ fn load_deferred(app: &AppHandle) {
 fn offline_page(target: &Url) -> Url {
     let esc = |s: String| s.replace('&', "&amp;").replace('<', "&lt;");
     let html = format!(
-        r#"<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>SoundCloud</title><style>
+        r##"<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>SoundCloud</title><style>
 html,body{{height:100%;margin:0;background:#121212;color:#ededed;font:15px/1.5 "Segoe UI Variable Text","Segoe UI",sans-serif}}
 body{{display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;box-sizing:border-box}}
 svg{{margin-bottom:16px;opacity:.6}}h1{{font-size:22px;font-weight:500;margin:0 0 8px}}p{{color:#a1a1a6;margin:0 0 24px}}
@@ -441,7 +441,7 @@ async function go(){{if(busy)return;busy=true;b.disabled=true;
 try{{await fetch('https://soundcloud.com/favicon.ico?'+Date.now(),{{mode:'no-cors',cache:'no-store'}});location.replace(T);}}
 catch(e){{busy=false;b.disabled=false;}}}}
 b.onclick=go;setInterval(go,5000);addEventListener('online',go);
-</script></body></html>"#,
+</script></body></html>"##,
         lang = lang(),
         title = esc(t("offline")),
         hint = esc(t("offlineHint")),

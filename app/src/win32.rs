@@ -291,13 +291,14 @@ pub fn set_jump_list(tasks: &[(String, &str)]) -> windows::core::Result<()> {
     use windows::{
         Win32::{
             Storage::EnhancedStorage::PKEY_Title,
+            System::Com::StructuredStorage::PROPVARIANT,
             UI::Shell::{
                 Common::{IObjectArray, IObjectCollection},
                 DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW,
                 PropertiesSystem::IPropertyStore, ShellLink,
             },
         },
-        core::{HSTRING, Interface, PROPVARIANT},
+        core::{HSTRING, Interface},
     };
     let Ok(exe) = std::env::current_exe() else { return Ok(()) };
     let exe = HSTRING::from(exe.as_os_str());

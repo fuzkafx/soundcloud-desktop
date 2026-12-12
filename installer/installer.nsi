@@ -7,7 +7,9 @@
 ; - ярлык только в меню «Пуск», на рабочий стол — нет;
 ; - закрывает запущенную копию программы (просьба quit.request, через 6 секунд — принудительно);
 ; - удаляет Electron-версию 1.x и её профиль браузера (сотни мегабайт), настройки сохраняются;
-; - проверяет, что в системе есть Microsoft Edge WebView2.
+; - если программа уже стоит, сразу предлагает обновить её, без выбора папки;
+; - ставит Microsoft Edge WebView2, если его нет (установщик WebView2 от Microsoft вложен при сборке в GitHub);
+; - тихая установка: /S; /S /RUN — ещё и запустить программу после (так обновляется сама программа).
 ; Деинсталлятор по умолчанию удаляет всё: программу, ярлык, записи в реестре, автозапуск,
 ; настройки, данные входа и журналы. Галочку «Настройки и данные входа» можно снять.
 
@@ -48,6 +50,17 @@ RequestExecutionLevel user
 !define WEBVIEW2 "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
 Name "${APPNAME}"
+
+; уже установленная версия (пусто — ставим впервые), есть ли WebView2, тексты первой страницы
+Var OldVer
+Var HasWV2
+Var WelcomeTitleV
+Var WelcomeTextV
+
+; установщик WebView2 (Evergreen Bootstrapper, ~2 МБ) кладёт рядом сборка в GitHub Actions
+!if /FileExists "MicrosoftEdgeWebview2Setup.exe"
+  !define WV2_BOOTSTRAPPER
+!endif
 OutFile "${OUTFILE}"
 InstallDir "$LOCALAPPDATA\Programs\SoundCloud Desktop"
 InstallDirRegKey HKCU "${APPKEY}" "InstallDir"
@@ -75,9 +88,11 @@ VIAddVersionKey /LANG=0 "LegalCopyright" "MIT License"
 !define MUI_UNABORTWARNING
 !define MUI_COMPONENTSPAGE_NODESC
 
-!define MUI_WELCOMEPAGE_TITLE "$(WelcomeTitle)"
-!define MUI_WELCOMEPAGE_TEXT "$(WelcomeText)"
+!define MUI_WELCOMEPAGE_TITLE "$WelcomeTitleV"
+!define MUI_WELCOMEPAGE_TEXT "$WelcomeTextV"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE WelcomePre
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_PRE DirectoryPre
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
@@ -99,6 +114,12 @@ LangString WelcomeTitle ${LANG_ENGLISH} "Install ${APPNAME} ${VERSION}"
 LangString WelcomeTitle ${LANG_RUSSIAN} "Установка ${APPNAME} ${VERSION}"
 LangString WelcomeText ${LANG_ENGLISH} "Unofficial desktop client for SoundCloud with a mini player, global hotkeys and Discord status.$\r$\n$\r$\nThe program is installed for your account only and does not need administrator rights. A shortcut is added to the Start menu, not to the desktop.$\r$\n$\r$\nIf the program is running, it will be closed. Version 1.x is removed automatically; your settings are kept."
 LangString WelcomeText ${LANG_RUSSIAN} "Неофициальный клиент SoundCloud для компьютера: мини-плеер, глобальные горячие клавиши и статус в Discord.$\r$\n$\r$\nПрограмма ставится только для вашей учётной записи и не просит прав администратора. Ярлык появится в меню «Пуск», на рабочем столе — нет.$\r$\n$\r$\nЕсли программа запущена, она закроется. Версия 1.x удалится сама, настройки сохранятся."
+LangString UpgradeTitle ${LANG_ENGLISH} "Update ${APPNAME}"
+LangString UpgradeTitle ${LANG_RUSSIAN} "Обновление ${APPNAME}"
+LangString UpgradeText ${LANG_ENGLISH} "Version $OldVer will be replaced with ${VERSION} in the same folder. Your settings and SoundCloud sign-in are kept.$\r$\n$\r$\nIf the program is running, it will be closed."
+LangString UpgradeText ${LANG_RUSSIAN} "Версия $OldVer будет заменена на ${VERSION} в той же папке. Настройки и вход в SoundCloud сохранятся.$\r$\n$\r$\nЕсли программа запущена, она закроется."
+LangString InstallingWV2 ${LANG_ENGLISH} "Installing Microsoft Edge WebView2…"
+LangString InstallingWV2 ${LANG_RUSSIAN} "Устанавливаю Microsoft Edge WebView2…"
 LangString RunNow ${LANG_ENGLISH} "Launch SoundCloud"
 LangString RunNow ${LANG_RUSSIAN} "Запустить SoundCloud"
 LangString Closing ${LANG_ENGLISH} "Closing the running SoundCloud…"
@@ -151,19 +172,43 @@ LangString UnData ${LANG_RUSSIAN} "Настройки, данные входа, 
 
 Function .onInit
   SetShellVarContext current
-  ${IfNot} ${Silent}
-    ; WebView2 ставится в систему (HKLM) или для пользователя (HKCU); 32-битный установщик сам читает WOW6432Node
-    ReadRegStr $0 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\${WEBVIEW2}" "pv"
-    ${If} $0 == ""
-    ${OrIf} $0 == "0.0.0.0"
-      ReadRegStr $0 HKCU "Software\Microsoft\EdgeUpdate\Clients\${WEBVIEW2}" "pv"
+  ReadRegStr $OldVer HKCU "${UNKEY}" "DisplayVersion"
+  ; WebView2 ставится в систему (HKLM) или для пользователя (HKCU); 32-битный установщик сам читает WOW6432Node
+  StrCpy $HasWV2 1
+  ReadRegStr $0 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\${WEBVIEW2}" "pv"
+  ${If} $0 == ""
+  ${OrIf} $0 == "0.0.0.0"
+    ReadRegStr $0 HKCU "Software\Microsoft\EdgeUpdate\Clients\${WEBVIEW2}" "pv"
+  ${EndIf}
+  ${If} $0 == ""
+  ${OrIf} $0 == "0.0.0.0"
+    StrCpy $HasWV2 0
+  ${EndIf}
+!ifndef WV2_BOOTSTRAPPER
+  ; сборка без вложенного установщика WebView2: только подсказываем, где его взять
+  ${If} $HasWV2 == 0
+  ${AndIfNot} ${Silent}
+    ${If} ${Cmd} `MessageBox MB_YESNO|MB_ICONEXCLAMATION "$(NeedWebView2)" IDYES`
+      ExecShell "open" "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
     ${EndIf}
-    ${If} $0 == ""
-    ${OrIf} $0 == "0.0.0.0"
-      ${If} ${Cmd} `MessageBox MB_YESNO|MB_ICONEXCLAMATION "$(NeedWebView2)" IDYES`
-        ExecShell "open" "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
-      ${EndIf}
-    ${EndIf}
+  ${EndIf}
+!endif
+FunctionEnd
+
+Function WelcomePre
+  ${If} $OldVer == ""
+    StrCpy $WelcomeTitleV "$(WelcomeTitle)"
+    StrCpy $WelcomeTextV "$(WelcomeText)"
+  ${Else}
+    StrCpy $WelcomeTitleV "$(UpgradeTitle)"
+    StrCpy $WelcomeTextV "$(UpgradeText)"
+  ${EndIf}
+FunctionEnd
+
+; обновление: папка уже выбрана при первой установке
+Function DirectoryPre
+  ${If} $OldVer != ""
+    Abort
   ${EndIf}
 FunctionEnd
 
@@ -262,6 +307,16 @@ Section "Install"
   ; копия установщика 1.x для автообновления (больше 100 МБ)
   RMDir /r "${UPDATER}"
 
+!ifdef WV2_BOOTSTRAPPER
+  ${If} $HasWV2 == 0
+    DetailPrint "$(InstallingWV2)"
+    InitPluginsDir
+    File "/oname=$PLUGINSDIR\MicrosoftEdgeWebview2Setup.exe" "MicrosoftEdgeWebview2Setup.exe"
+    ExecWait '"$PLUGINSDIR\MicrosoftEdgeWebview2Setup.exe" /silent /install' $0
+    DetailPrint "WebView2: $0"
+  ${EndIf}
+!endif
+
   SetOutPath "$INSTDIR"
   SetOverwrite on
   File "/oname=${EXE}" "${EXE_PATH}"
@@ -286,6 +341,15 @@ Section "Install"
   WriteRegDWORD HKCU "${UNKEY}" "EstimatedSize" "$0"
 
   ; автозапуск был включён в прежней версии — путь к программе обновится при её первом запуске
+
+  ; тихое обновление из самой программы: /S /RUN — запустить новую версию
+  ${If} ${Silent}
+    ClearErrors
+    ${GetOptions} $CMDLINE "/RUN" $0
+    ${IfNot} ${Errors}
+      Exec '"$INSTDIR\${EXE}"'
+    ${EndIf}
+  ${EndIf}
 SectionEnd
 
 ; ---------- Удаление ----------
