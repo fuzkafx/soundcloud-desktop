@@ -23,11 +23,14 @@ $updater = "$env:LOCALAPPDATA\soundcloud-desktop-updater"
 
 if ($OldSetup) {
   Start-Process $OldSetup -ArgumentList '/S', '/currentuser' -Wait
+  # установщик electron-builder иногда возвращается раньше, чем допишет реестр
+  $end = (Get-Date).AddSeconds(60)
+  while (-not (& $old1x) -and (Get-Date) -lt $end) { Start-Sleep 1 }
   Start-Sleep 3
   Get-Process 'SoundCloud*' -ErrorAction SilentlyContinue | Stop-Process -Force
   Show-State 'after 1.x install'
   Check '1.x installed' ($null -ne (& $old1x))
-  $oldDir = Split-Path ((& $old1x | Get-ItemProperty).UninstallString -replace '^"([^"]+)".*$', '$1')
+  $oldDir = if (& $old1x) { Split-Path ((& $old1x | Get-ItemProperty).UninstallString -replace '^"([^"]+)".*$', '$1') } else { "$env:LOCALAPPDATA\Programs\SoundCloud" }
   New-Item -ItemType Directory -Force $updater | Out-Null
   Set-Content "$updater\installer.exe" 'old 1.x installer copy'
 }
