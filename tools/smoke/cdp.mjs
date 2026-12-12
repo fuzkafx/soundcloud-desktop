@@ -2,6 +2,7 @@
 //   node cdp.mjs targets            — список страниц
 //   node cdp.mjs open <url>         — главное окно делает window.open(url), как кнопка «Войти через Google»
 //   node cdp.mjs close-popup        — окно входа вызывает window.close(), как после успешного входа
+//   node cdp.mjs settings <js>      — выполнить выражение на странице настроек и напечатать результат
 const PORT = 9222;
 const own = (u) => u.startsWith('http://tauri.localhost/') || u.startsWith('https://tauri.localhost/');
 const isMain = (u) => /^https:\/\/([a-z0-9-]+\.)?soundcloud\.com\//.test(u);
@@ -30,6 +31,11 @@ if (step === 'targets') {
   const main = (await pages()).find((t) => isMain(t.url));
   if (!main) throw new Error('no soundcloud.com page');
   console.log(JSON.stringify(await evaluate(main, `!!window.open(${JSON.stringify(arg)}, 'login', 'width=500,height=600')`)));
+} else if (step === 'settings') {
+  const s = (await pages()).find((t) => t.url.includes('/settings.html'));
+  if (!s) throw new Error('no settings page');
+  const r = await evaluate(s, arg);
+  console.log(r?.result?.value ?? JSON.stringify(r));
 } else if (step === 'close-popup') {
   const popup = (await pages()).find((t) => !own(t.url) && !isMain(t.url));
   if (!popup) throw new Error('no popup page');

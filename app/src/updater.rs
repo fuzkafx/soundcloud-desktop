@@ -82,9 +82,15 @@ fn curl() -> Command {
     c
 }
 
+/// SCD_UPDATE_API — свой адрес (в автотесте GitHub Actions: file:///…/latest.json с «версией 9.9.9»).
+fn api_url() -> String {
+    std::env::var("SCD_UPDATE_API").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| API.to_string())
+}
+
 fn latest_release() -> Result<Release, String> {
     let out = curl()
-        .args(["-H", "Accept: application/vnd.github+json", API])
+        .args(["-H", "Accept: application/vnd.github+json"])
+        .arg(api_url())
         .output()
         .map_err(|e| format!("curl: {e}"))?;
     if !out.status.success() {

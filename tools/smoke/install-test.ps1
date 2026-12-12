@@ -48,6 +48,7 @@ if ($OldSetup) {
 }
 
 & (Join-Path $PSScriptRoot 'smoke.ps1') -Exe "$dir\SoundCloud.exe"
+& (Join-Path $PSScriptRoot 'update-test.ps1') -Exe "$dir\SoundCloud.exe" -Setup $Setup
 
 # второй запуск того же установщика — обновление поверх, программа на месте
 Start-Process $Setup -ArgumentList '/S' -Wait
