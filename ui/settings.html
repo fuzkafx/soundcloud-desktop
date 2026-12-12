@@ -79,6 +79,8 @@
     <span class="sw"><input type="checkbox" id="autostartHidden"><i></i></span></div>
   <div class="row" data-feature="discord"><label class="l" for="discord"><span data-t="discord"></span><span class="hint" data-t="discordHint"></span></label>
     <span class="sw"><input type="checkbox" id="discord"><i></i></span></div>
+  <div class="row"><label class="l" for="resumeOnStart"><span data-t="resumeOnStart"></span><span class="hint" data-t="resumeOnStartHint"></span></label>
+    <span class="sw"><input type="checkbox" id="resumeOnStart"><i></i></span></div>
 </div>
 
 <h2 data-t="secWidget"></h2>
@@ -133,6 +135,19 @@
   <button class="btn" id="resetHotkeys" data-t="hkReset"></button>
 </div>
 
+<h2 data-t="secUpdates"></h2>
+<div class="card">
+  <div class="row"><label class="l" for="checkUpdates"><span data-t="checkUpdates"></span><span class="hint" data-t="checkUpdatesHint"></span></label>
+    <span class="sw"><input type="checkbox" id="checkUpdates"><i></i></span></div>
+  <div class="row"><label class="l" id="updStatus" aria-live="polite"></label>
+    <button class="btn" id="updBtn"></button></div>
+  <div class="row"><label class="l"><span data-t="clearData"></span><span class="hint" data-t="clearDataHint"></span></label>
+    <button class="btn" id="clearData" data-t="clearData"></button></div>
+</div>
+<div class="actions">
+  <button class="btn" id="openLog" data-t="openLog"></button>
+</div>
+
 <p class="foot"><span data-t="about"></span> · <a href="#" id="repo">GitHub</a> · v<span id="ver"></span></p>
 
 <script src="bridge.js"></script>
@@ -178,6 +193,19 @@
     document.documentElement.style.setProperty('--acc', S.widgetAccent);
     document.querySelectorAll('[data-dep]').forEach((r) => r.classList.toggle('disabled', !S[r.dataset.dep]));
     $('ver').textContent = p.version;
+    renderUpdate(p.update || {}, p.version);
+  }
+
+  function renderUpdate(u, cur) {
+    const st = u.status || 'idle', b = $('updBtn');
+    const msg = { idle: T.updIdle, checking: T.updChecking, latest: T.updLatest, available: T.updAvailable,
+      downloading: T.updDownloading, error: T.updError }[st] || '';
+    $('updStatus').textContent = msg.replace('{cur}', cur).replace('{v}', u.version || '');
+    const avail = !!u.version && (st === 'available' || st === 'error');
+    b.textContent = avail ? (u.installed ? T.updInstall : T.updDownload) : T.updCheck;
+    b.className = avail ? 'btn pri' : 'btn';
+    b.disabled = st === 'checking' || st === 'downloading';
+    b.onclick = () => cfg.action(avail ? 'installUpdate' : 'checkUpdates');
   }
 
   document.querySelectorAll('.sw input').forEach((el) => { el.onchange = () => cfg.set(el.id, el.checked); });
@@ -249,6 +277,8 @@
   $('resetHotkeys').onclick = () => cfg.action('resetHotkeys');
   $('preview').onclick = () => cfg.action('previewWidget');
   $('resetPos').onclick = () => cfg.action('resetWidgetPos');
+  $('clearData').onclick = () => { if (confirm(T.clearDataConfirm)) cfg.action('clearData'); };
+  $('openLog').onclick = () => cfg.action('openLog');
   $('repo').onclick = (e) => { e.preventDefault(); cfg.action('openRepo'); };
   cfg.onChange(render);
   cfg.get().then(render);

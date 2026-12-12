@@ -33,6 +33,8 @@ fn defaults() -> Map<String, Value> {
         "discord": true,
         "hotkeysEnabled": true,
         "hotkeys": default_hotkeys(),
+        "checkUpdates": true,
+        "resumeOnStart": false,
 
         "widgetOnTray": true,
         "widgetOnMinimize": false,

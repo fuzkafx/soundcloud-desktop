@@ -5,15 +5,19 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
 mod discord;
 mod hotkeys;
 mod menu;
 mod settings;
+mod updater;
 mod url_policy;
+mod watchdog;
 #[cfg(windows)]
 mod webview_tuning;
 #[cfg(windows)]
 mod win32;
+mod window_state;
 
 use std::{
     fs::{File, OpenOptions},
@@ -26,6 +30,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use autostart::apply_autostart;
 use menu::{Act, Item};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Value, json};
@@ -40,6 +45,8 @@ use tauri::{
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
+use watchdog::start_watchdog;
+use window_state::{on_screen, remember_bounds, save_window_state, window_state_path};
 
 const HOME: &str = "https://soundcloud.com/discover";
 const REPO: &str = "https://github.com/fuzkafx/soundcloud-desktop";
@@ -115,6 +122,14 @@ static PENDING_MAXIMIZE: AtomicBool = AtomicBool::new(false);
 /// Положение и размер главного окна в обычном (не развёрнутом) виде, логические пиксели: x, y, ширина, высота.
 static NORMAL_BOUNDS: Mutex<Option<[f64; 4]>> = Mutex::new(None);
 static TOOLTIP: Mutex<String> = Mutex::new(String::new());
+/// Запуск вместе с Windows в трей: сайт грузится не сразу, а через DEFER_SECS, чтобы не тормозить вход в систему.
+static DEFERRED: AtomicBool = AtomicBool::new(false);
+const DEFER_SECS: u64 = 20;
+/// Нажать «играть», когда страница загрузится («Продолжить воспроизведение после запуска», --play-pause).
+static RESUME_PENDING: AtomicBool = AtomicBool::new(false);
+static LOG_PATH: OnceLock<PathBuf> = OnceLock::new();
+/// Команды для запуска из командной строки и списка на значке в панели задач.
+const COMMANDS: [&str; 5] = ["--play-pause", "--next", "--prev", "--widget", "--settings"];
 
 pub fn quitting() -> bool {
     QUITTING.load(Ordering::Relaxed)
@@ -184,6 +199,7 @@ fn init_log(app: &AppHandle) {
     let Ok(dir) = app.path().app_local_data_dir() else { return };
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join("spike.log");
+    let _ = LOG_PATH.set(path.clone());
     // не append: такой файл в Windows нельзя обрезать, а журнал ограничен по размеру (LOG_LIMIT)
     if let Ok(mut f) = OpenOptions::new().create(true).truncate(false).write(true).open(&path) {
         let size = f.metadata().map(|m| m.len()).unwrap_or(0);
@@ -298,52 +314,14 @@ fn popup(app: &AppHandle, url: Url, features: NewWindowFeatures) -> NewWindowRes
     }
 }
 
-// ---------- Положение и размер главного окна: window-state.json, как в Electron-версии ----------
-
-fn window_state_path() -> PathBuf {
-    data_dir_early().join("window-state.json")
-}
-
-/// Точка на каком-нибудь экране (монитор могли отключить).
-fn on_screen(app: &AppHandle, x: f64, y: f64) -> bool {
-    app.available_monitors().map(|ms| {
-        ms.iter().any(|m| {
-            let (wa, k) = (m.work_area(), m.scale_factor());
-            let (l, t) = (wa.position.x as f64 / k, wa.position.y as f64 / k);
-            let (w, h) = (wa.size.width as f64 / k, wa.size.height as f64 / k);
-            x >= l - 200.0 && x < l + w - 60.0 && y >= t - 20.0 && y < t + h - 40.0
-        })
-    })
-    .unwrap_or(false)
-}
-
-/// Запомнить обычные положение и размер (не развёрнутого и не свёрнутого окна).
-fn remember_bounds(w: &WebviewWindow) {
-    if !w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(true) || w.is_maximized().unwrap_or(true) {
-        return;
-    }
-    let (Ok(pos), Ok(size), Ok(k)) = (w.outer_position(), w.inner_size(), w.scale_factor()) else { return };
-    if let Ok(mut b) = NORMAL_BOUNDS.lock() {
-        *b = Some([pos.x as f64 / k, pos.y as f64 / k, size.width as f64 / k, size.height as f64 / k]);
-    }
-}
-
-fn save_window_state(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("main") else { return };
-    remember_bounds(&w);
-    let Some([x, y, width, height]) = NORMAL_BOUNDS.lock().ok().and_then(|b| *b) else { return };
-    let maximized = w.is_maximized().unwrap_or(false) || PENDING_MAXIMIZE.load(Ordering::Relaxed);
-    let state = json!({ "x": x.round(), "y": y.round(), "width": width.round(), "height": height.round(), "maximized": maximized });
-    let _ = std::fs::write(window_state_path(), state.to_string());
-}
-
 fn create_main(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> {
     let (a1, a2) = (app.clone(), app.clone());
     let saved: Value = std::fs::read_to_string(window_state_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let width = saved["width"].as_f64().unwrap_or(1280.0).clamp(480.0, 8000.0);
     let height = saved["height"].as_f64().unwrap_or(820.0).clamp(400.0, 8000.0);
     let maximized = saved["maximized"].as_bool().unwrap_or(false);
-    let mut b = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(HOME.parse().unwrap()))
+    let start_url = if DEFERRED.load(Ordering::Relaxed) { "about:blank" } else { HOME };
+    let mut b = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(start_url.parse().unwrap()))
         .title("SoundCloud")
         .inner_size(width, height)
         .min_inner_size(480.0, 400.0)
@@ -390,6 +368,9 @@ fn create_main(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> {
         if opt_in("SCD_BLOCK") {
             webview_tuning::install_blocker(&w);
         }
+        if flag("SCD_ADFRAMES") {
+            webview_tuning::block_ad_frames(&w);
+        }
         if !visible && flag("SCD_MEMLOW") {
             webview_tuning::set_low_memory(&w, true);
         }
@@ -428,7 +409,103 @@ fn create_main(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> {
     Ok(w)
 }
 
+/// Загрузить сайт, если загрузка была отложена (запуск вместе с Windows).
+fn load_deferred(app: &AppHandle) {
+    if !DEFERRED.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        log("loading the deferred page");
+        if let Ok(mut l) = LAST_LOAD.lock() {
+            *l = Some((Instant::now(), false));
+        }
+        let _ = w.navigate(HOME.parse().unwrap());
+    }
+}
+
+/// Страница «Нет соединения» в главном окне вместо ошибки WebView2. Сама проверяет сеть раз в 5 секунд
+/// и по кнопке «Повторить»; когда soundcloud.com отвечает, возвращается на `target`.
+fn offline_page(target: &Url) -> Url {
+    let esc = |s: String| s.replace('&', "&amp;").replace('<', "&lt;");
+    let html = format!(
+        r#"<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>SoundCloud</title><style>
+html,body{{height:100%;margin:0;background:#121212;color:#ededed;font:15px/1.5 "Segoe UI Variable Text","Segoe UI",sans-serif}}
+body{{display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;box-sizing:border-box}}
+svg{{margin-bottom:16px;opacity:.6}}h1{{font-size:22px;font-weight:500;margin:0 0 8px}}p{{color:#a1a1a6;margin:0 0 24px}}
+button{{background:#ff5500;color:#fff;border:0;border-radius:8px;height:36px;padding:0 20px;font:inherit;cursor:pointer}}
+button:disabled{{opacity:.6;cursor:default}}
+</style><body><div><svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#ededed" stroke-width="1.6" stroke-linecap="round"><path d="M2 8.8a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01"/><path d="M3 3l18 18"/></svg>
+<h1>{title}</h1><p>{hint}</p><button id="b">{retry}</button></div><script>
+const T={target};let busy=false;const b=document.getElementById('b');
+async function go(){{if(busy)return;busy=true;b.disabled=true;
+try{{await fetch('https://soundcloud.com/favicon.ico?'+Date.now(),{{mode:'no-cors',cache:'no-store'}});location.replace(T);}}
+catch(e){{busy=false;b.disabled=false;}}}}
+b.onclick=go;setInterval(go,5000);addEventListener('online',go);
+</script></body></html>"#,
+        lang = lang(),
+        title = esc(t("offline")),
+        hint = esc(t("offlineHint")),
+        retry = esc(t("retry")),
+        target = json!(target.as_str()),
+    );
+    let mut data = String::from("data:text/html;charset=utf-8,");
+    for b in html.bytes() {
+        if b.is_ascii_alphanumeric() || b" -_.~".contains(&b) {
+            data.push(if b == b' ' { '+' } else { b as char });
+        } else {
+            data.push_str(&format!("%{b:02X}"));
+        }
+    }
+    // в data:-адресе «+» — это плюс, а не пробел
+    Url::parse(&data.replace('+', "%20")).unwrap_or_else(|_| HOME.parse().unwrap())
+}
+
+/// Открыть ссылку в браузере по умолчанию.
+pub fn open_url(app: &AppHandle, url: &str) {
+    let _ = app.opener().open_url(url, None::<&str>);
+}
+
+/// Обновить открытую страницу настроек.
+pub fn settings_changed(app: &AppHandle) {
+    let _ = app.emit_to("settings", "settings", settings_payload());
+}
+
+/// Команда из командной строки (--play-pause …) или из списка на значке в панели задач.
+fn run_command(app: &AppHandle, cmd: &str) {
+    log(&format!("command {cmd}"));
+    match cmd {
+        "--play-pause" => player_cmd(app, "play", Value::Null),
+        "--next" => player_cmd(app, "next", Value::Null),
+        "--prev" => player_cmd(app, "prev", Value::Null),
+        "--widget" => menu_action(app, if is_visible(app, "widget") { Act::HideWidget } else { Act::ShowWidget }),
+        "--settings" => open_settings(app),
+        _ => {}
+    }
+}
+
+/// Пункты на значке в панели задач (правый клик): те же команды.
+fn apply_jump_list(app: &AppHandle) {
+    #[cfg(windows)]
+    {
+        let tasks = vec![
+            (t("jlPlayPause"), "--play-pause"),
+            (t("next"), "--next"),
+            (t("prev"), "--prev"),
+            (t("jlWidget"), "--widget"),
+            (t("settings"), "--settings"),
+        ];
+        let _ = app.run_on_main_thread(move || {
+            if let Err(e) = win32::set_jump_list(&tasks) {
+                log(&format!("jump list failed: {e}"));
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
 fn show_main(app: &AppHandle) {
+    load_deferred(app);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
@@ -505,41 +582,6 @@ fn resumed(app: &AppHandle) {
     ensure_widget_on_screen(app);
 }
 
-// ---------- Автозапуск: HKCU\...\Run, то же имя значения, что у Electron-версии ----------
-
-#[cfg(windows)]
-fn apply_autostart() {
-    use winreg::{RegKey, enums::*};
-    const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-    const NAME: &str = "com.github.soundcloud-desktop";
-    const ELECTRON_NAME: &str = "electron.app.SoundCloud Desktop";
-    if cfg!(debug_assertions) {
-        return; // отладочная сборка не прописывает себя в автозапуск
-    }
-    let Ok(run) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(RUN, KEY_READ | KEY_SET_VALUE) else { return };
-    // автозапуск Electron-версии (её имя значения) указывает на удалённую программу
-    if run.get_value::<String, _>(ELECTRON_NAME).is_ok() {
-        log(&format!("old Electron autostart removed: {:?}", run.delete_value(ELECTRON_NAME)));
-    }
-    let current: Option<String> = run.get_value(NAME).ok();
-    if store().bool("autostart") {
-        let Ok(exe) = std::env::current_exe() else { return };
-        let mut cmd = format!("\"{}\"", exe.display());
-        if store().bool("autostartHidden") {
-            cmd.push_str(" --hidden");
-        }
-        // путь обновляется, если программу перенесли или переустановили в другую папку
-        if current.as_deref() != Some(cmd.as_str()) {
-            log(&format!("autostart on: {cmd} -> {:?}", run.set_value(NAME, &cmd)));
-        }
-    } else if current.is_some() {
-        log(&format!("autostart off: {:?}", run.delete_value(NAME)));
-    }
-}
-
-#[cfg(not(windows))]
-fn apply_autostart() {}
-
 fn apply_hotkeys(app: &AppHandle) {
     hotkeys::apply(app, store().bool("hotkeysEnabled"), &store().get("hotkeys"));
 }
@@ -574,11 +616,16 @@ fn quit_request_path() -> PathBuf {
     data_dir_early().join("quit.request")
 }
 
+/// Команды второй копии (--play-pause …), по одной в строке.
+fn cmd_request_path() -> PathBuf {
+    data_dir_early().join("cmd.request")
+}
+
 static INSTANCE_LOCK: OnceLock<File> = OnceLock::new();
 
 /// true — это единственная копия. Замок — файл, открытый без совместного доступа:
 /// Windows сама отпускает его, когда процесс завершается, даже аварийно.
-fn single_instance(start_hidden: bool, quit: bool) -> bool {
+fn single_instance(start_hidden: bool, quit: bool, cmd: Option<&str>) -> bool {
     let dir = data_dir_early();
     let _ = std::fs::create_dir_all(&dir);
     #[cfg(windows)]
@@ -593,11 +640,17 @@ fn single_instance(start_hidden: bool, quit: bool) -> bool {
                 // старые просьбы от прошлого запуска
                 let _ = std::fs::remove_file(show_request_path());
                 let _ = std::fs::remove_file(quit_request_path());
+                let _ = std::fs::remove_file(cmd_request_path());
             }
             // 32 = ERROR_SHARING_VIOLATION: файл держит уже работающая копия
             Err(e) if e.raw_os_error() == Some(32) => {
                 if quit {
                     let _ = std::fs::write(quit_request_path(), b"quit");
+                } else if let Some(cmd) = cmd {
+                    use std::io::Write as _;
+                    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(cmd_request_path()) {
+                        let _ = writeln!(f, "{cmd}");
+                    }
                 } else if !start_hidden {
                     let _ = std::fs::write(show_request_path(), b"show");
                 }
@@ -607,184 +660,8 @@ fn single_instance(start_hidden: bool, quit: bool) -> bool {
         }
     }
     #[cfg(not(windows))]
-    let _ = (start_hidden, quit);
+    let _ = (start_hidden, quit, cmd);
     true
-}
-
-/// Фоновый сторож, раз в 300 мс:
-/// - просьбы от второй копии программы (показать окно) и от установщика (закрыться);
-/// - Win+D кладёт рабочий стол поверх обычных окон. Пока рабочий стол на переднем плане, мини-плеер
-///   поднимается поверх, даже если «Поверх всех окон» выключено, а потом возвращается в обычный режим.
-///   Если Windows всё же свернула или спрятала плеер — возвращаем его, не забирая фокус;
-/// - сон: пауза между проверками дольше 3 секунд значит, что компьютер спал;
-/// - страница SoundCloud замолчала (нет сети, зависла) — перезагружаем (page_watch).
-fn start_watchdog(app: AppHandle) {
-    std::thread::spawn(move || {
-        let (show_req, quit_req) = (show_request_path(), quit_request_path());
-        let mut last_tick = Instant::now();
-        let mut ticks: u64 = 0;
-        #[cfg(windows)]
-        let (mut was_desktop, mut temp_top) = (false, false);
-        // плеер уже возвращали на прошлой проверке: серия попыток пишется в журнал один раз
-        #[cfg(windows)]
-        let mut restoring = false;
-        while !quitting() {
-            std::thread::sleep(Duration::from_millis(300));
-            ticks += 1;
-            if last_tick.elapsed() > Duration::from_secs(3) {
-                // проснулись: страница ещё не успела ничего прислать, это не обрыв
-                if let Ok(mut b) = LAST_BEAT.lock() {
-                    *b = Some(Instant::now());
-                }
-                let a = app.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_secs(2));
-                    let a2 = a.clone();
-                    let _ = a.run_on_main_thread(move || resumed(&a2));
-                });
-            }
-            last_tick = Instant::now();
-            if quit_req.exists() {
-                let _ = std::fs::remove_file(&quit_req);
-                log("asked to quit (installer)");
-                let a = app.clone();
-                let _ = app.run_on_main_thread(move || quit(&a));
-                continue;
-            }
-            if show_req.exists() {
-                let _ = std::fs::remove_file(&show_req);
-                log("second instance asked to show the window");
-                let a = app.clone();
-                let _ = app.run_on_main_thread(move || show_main(&a));
-            }
-            if ticks % 3 == 0 {
-                page_watch(&app);
-            }
-            #[cfg(windows)]
-            {
-                let class = win32::foreground().1;
-                let desktop = class == "WorkerW" || class == "Progman";
-                let h = WIDGET_HWND.load(Ordering::Relaxed);
-                let lost = h != 0 && WIDGET_WANTED.load(Ordering::Relaxed) && win32::needs_restore(h, desktop);
-                if lost && !restoring {
-                    log(&format!("widget restored (desktop={desktop})"));
-                }
-                restoring = lost;
-                if lost {
-                    let _ = app.run_on_main_thread(move || {
-                        let on_top = store().bool("widgetOnTop") || desktop;
-                        win32::show_no_activate(h, on_top);
-                    });
-                }
-                if desktop == was_desktop {
-                    continue;
-                }
-                was_desktop = desktop;
-                if !desktop && !temp_top {
-                    continue; // ушли с рабочего стола, а плеер и так был поверх всех окон
-                }
-                temp_top = desktop && !store().bool("widgetOnTop");
-                if h == 0 || !WIDGET_WANTED.load(Ordering::Relaxed) {
-                    continue;
-                }
-                let _ = app.run_on_main_thread(move || {
-                    if desktop {
-                        win32::raise_topmost(h);
-                    } else if !store().bool("widgetOnTop") {
-                        win32::drop_topmost(h);
-                    }
-                });
-            }
-        }
-    });
-}
-
-/// Страница SoundCloud шлёт состояние плеера не реже раза в 5 секунд. Тишина значит, что страница
-/// не загрузилась (нет сети), зависла или упал её процесс: мини-плеер пишет «Нет соединения»,
-/// а страница перезагружается — сразу и потом снова, пока не ответит. Если и перезагрузка
-/// не закончилась за 90 секунд, процесс страницы завис намертво: пересоздаём главное окно.
-fn page_watch(app: &AppHandle) {
-    let beat = LAST_BEAT.lock().ok().and_then(|b| *b);
-    let Some((load_at, loaded)) = LAST_LOAD.lock().ok().and_then(|l| *l) else { return };
-    let dead = match beat.filter(|b| *b >= load_at) {
-        Some(b) => b.elapsed() > Duration::from_secs(30),             // отвечала и замолчала
-        None if loaded => load_at.elapsed() > Duration::from_secs(15), // загрузилась, но не ответила ни разу
-        None => load_at.elapsed() > Duration::from_secs(90),           // грузится слишком долго
-    };
-    if !dead {
-        return;
-    }
-    let Some(w) = app.get_webview_window("main") else { return };
-    if let Ok(mut l) = LAST_LOAD.lock() {
-        *l = Some((Instant::now(), false));
-    }
-    let url = w.url().ok();
-    // в главном окне открыт вход через Google / Apple / Facebook — это не наша страница, не мешаем
-    if url.as_ref().is_some_and(|u| url_policy::is_web(u) && !url_policy::is_soundcloud(u)) {
-        return;
-    }
-    if !OFFLINE.swap(true, Ordering::Relaxed) {
-        let mut s = PLAYER.lock().map(|p| p.clone()).unwrap_or_default();
-        if !s.is_object() {
-            s = json!({});
-        }
-        s["offline"] = json!(true);
-        s["playing"] = json!(false);
-        let _ = app.emit_to("widget", "state", &s);
-        discord::update(&s);
-        if PLAYING.swap(false, Ordering::Relaxed) {
-            #[cfg(windows)]
-            let _ = app.run_on_main_thread(|| win32::thumbar_set_playing(false));
-        }
-    }
-    if !loaded && RELOADED_BY_US.load(Ordering::Relaxed) {
-        let a = app.clone();
-        let _ = app.run_on_main_thread(move || recreate_main(&a));
-        return;
-    }
-    let target = url.filter(url_policy::is_soundcloud).unwrap_or_else(|| HOME.parse().unwrap());
-    log(&format!("page is silent (offline or hung), reloading {target}"));
-    RELOADED_BY_US.store(true, Ordering::Relaxed);
-    let _ = w.navigate(target);
-}
-
-/// Пересоздать главное окно с новым процессом страницы; видимость, размер и положение сохраняются.
-fn recreate_main(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("main") else { return };
-    let visible = w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false);
-    log(&format!("page is hung, recreating the main window (visible={visible})"));
-    save_window_state(app);
-    RELOADED_BY_US.store(false, Ordering::Relaxed);
-    let _ = w.destroy();
-    let a = app.clone();
-    // WebView2: окно, созданное прямо в главном потоке из обработчика, подвешивает цикл сообщений (см. open_settings)
-    std::thread::spawn(move || {
-        for _ in 0..50 {
-            if a.get_webview_window("main").is_none() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        PLAYING.store(false, Ordering::Relaxed);
-        if let Ok(mut t) = PAGE_TITLE.lock() {
-            t.clear();
-        }
-        match create_main(&a, visible) {
-            Ok(_) => {
-                #[cfg(windows)]
-                {
-                    let a2 = a.clone();
-                    let _ = a.run_on_main_thread(move || {
-                        if let Some(h) = a2.get_webview_window("main").and_then(|w| hwnd_of(&w)) {
-                            win32::install_thumbar(h, a2.clone(), thumbar_labels());
-                        }
-                    });
-                }
-                log("main window recreated");
-            }
-            Err(e) => log(&format!("main window recreate failed: {e}")),
-        }
-    });
 }
 
 // ---------- Мини-плеер ----------
@@ -1072,8 +949,11 @@ fn tray_menu_items(app: &AppHandle) -> Vec<Item> {
         Item::Action(t("settings"), Act::Settings),
         Item::Action(t("resetWidgetPos"), Act::ResetWidgetPos),
         Item::Separator,
-        Item::Action(t("quit"), Act::Quit),
     ]);
+    if let Some(v) = updater::available() {
+        items.push(Item::Action(t("updateTo").replace("{v}", &v), Act::Update));
+    }
+    items.push(Item::Action(t("quit"), Act::Quit));
     items
 }
 
@@ -1105,6 +985,7 @@ pub fn menu_action(app: &AppHandle, act: Act) {
         Act::Next => player_cmd(app, "next", Value::Null),
         Act::Prev => player_cmd(app, "prev", Value::Null),
         Act::ResetWidgetPos => reset_widget_pos(app),
+        Act::Update => updater::install(app),
         Act::Quit => quit(app),
     }
 }
@@ -1182,6 +1063,7 @@ fn settings_payload() -> Value {
         "strings": dict()[lang()],
         "version": env!("CARGO_PKG_VERSION"),
         "hotkeyFailed": hotkeys::failed(),
+        "update": updater::state(),
         // всё, что умеет Electron-версия, есть и здесь; список оставлен для совместимости страницы настроек
         "unsupported": [],
     })
@@ -1203,8 +1085,10 @@ fn set_setting(app: &AppHandle, key: &str, value: Value) {
             let _ = app.run_on_main_thread(move || win32::thumbar_set_labels(labels));
         }
         discord::set_label(t("discordButton"));
+        apply_jump_list(app);
     }
     match key {
+        "checkUpdates" if store().bool("checkUpdates") => updater::check(app, false),
         "discord" => discord::set_enabled(store().bool("discord")),
         "autostart" | "autostartHidden" => apply_autostart(),
         "hotkeys" | "hotkeysEnabled" => apply_hotkeys(app),
@@ -1243,8 +1127,29 @@ fn settings_action(app: AppHandle, action: String) {
             apply_hotkeys(&app);
             let _ = app.emit_to("settings", "settings", settings_payload());
         }
-        "openRepo" => {
-            let _ = app.opener().open_url(REPO, None::<&str>);
+        "openRepo" => open_url(&app, REPO),
+        "checkUpdates" => updater::check(&app, true),
+        "installUpdate" => updater::install(&app),
+        "openLog" => {
+            if let Some(p) = LOG_PATH.get() {
+                let _ = app.opener().open_path(p.to_string_lossy(), None::<&str>);
+            }
+        }
+        // «Выйти из аккаунта»: стираем куки и кэш, страница открывается заново уже без входа
+        "clearData" => {
+            #[cfg(windows)]
+            if let Some(w) = app.get_webview_window("main") {
+                let a = app.clone();
+                webview_tuning::clear_browsing_data(&w, move || {
+                    let a2 = a.clone();
+                    let _ = a.run_on_main_thread(move || {
+                        if let Some(w) = a2.get_webview_window("main") {
+                            let _ = w.navigate(HOME.parse().unwrap());
+                        }
+                        show_main(&a2);
+                    });
+                });
+            }
         }
         _ => {}
     }
@@ -1254,6 +1159,18 @@ fn settings_action(app: AppHandle, action: String) {
 
 /// Команда странице SoundCloud: window.__scd.cmd(name, arg) из inject/player.js.
 pub fn player_cmd(app: &AppHandle, name: &str, arg: Value) {
+    if DEFERRED.load(Ordering::Relaxed) {
+        // нажали «играть» до загрузки сайта: загружаем и играем, когда страница ответит
+        // «sync» шлёт сам мини-плеер при запуске — это не повод грузить сайт раньше времени
+        if name == "sync" {
+            return;
+        }
+        if name == "play" {
+            RESUME_PENDING.store(true, Ordering::Relaxed);
+        }
+        load_deferred(app);
+        return;
+    }
     if let Some(w) = app.get_webview_window("main") {
         let js = format!("window.__scd&&window.__scd.cmd({},{})", json!(name), arg);
         if let Err(e) = w.eval(&js) {
@@ -1331,6 +1248,16 @@ fn player_event(app: AppHandle, state: Value) {
         update_widget_visibility(&app);
     }
 
+    // сайт сам восстанавливает последний трек на паузе: нажимаем «играть» один раз
+    if (playing || !title.is_empty()) && RESUME_PENDING.swap(false, Ordering::Relaxed) && !playing {
+        log("resuming playback after start");
+        let a = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(800));
+            player_cmd(&a, "play", Value::Null);
+        });
+    }
+
     let _ = app.emit_to("widget", "state", &state);
     discord::update(&state);
     if let Ok(mut p) = PLAYER.lock() {
@@ -1388,10 +1315,15 @@ fn thumbar_labels() -> [String; 4] {
 fn main() {
     let start_hidden = std::env::args().any(|a| a == "--hidden");
     let quit_running = std::env::args().any(|a| a == "--quit");
-    // вторая копия не запускается: просит уже работающую показать окно (или закрыться, --quit) и выходит
-    if !single_instance(start_hidden, quit_running) {
+    let autostarted = std::env::args().any(|a| a == "--autostart");
+    let command = std::env::args().find_map(|a| COMMANDS.iter().find(|c| **c == a).copied());
+    // вторая копия не запускается: просит уже работающую показать окно, выполнить команду
+    // или закрыться (--quit) и выходит
+    if !single_instance(start_hidden, quit_running, command) {
         return;
     }
+    // команда, а программа не запущена: запускаемся в трей и выполняем её
+    let start_hidden = start_hidden || command.is_some();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(hotkeys::plugin())
@@ -1412,6 +1344,18 @@ fn main() {
             settings::init(data_dir.clone());
             update_lang();
             log(&format!("settings: {}, lang={}", data_dir.join("settings.json").display(), lang()));
+            if autostarted && start_hidden {
+                DEFERRED.store(true, Ordering::Relaxed);
+                let a = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(DEFER_SECS));
+                    let a2 = a.clone();
+                    let _ = a.run_on_main_thread(move || load_deferred(&a2));
+                });
+            }
+            if store().bool("resumeOnStart") || command == Some("--play-pause") {
+                RESUME_PENDING.store(true, Ordering::Relaxed);
+            }
 
             let main = create_main(&handle, !start_hidden)?;
             #[cfg(windows)]
@@ -1425,6 +1369,11 @@ fn main() {
             apply_autostart();
             discord::start(store().bool("discord"), t("discordButton"));
             start_watchdog(handle.clone());
+            updater::start(handle.clone());
+            apply_jump_list(&handle);
+            if let Some(c) = command.filter(|c| *c == "--widget" || *c == "--settings") {
+                run_command(&handle, c);
+            }
 
             TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().cloned().expect("icon"))

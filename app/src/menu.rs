@@ -27,6 +27,7 @@ pub enum Act {
     Next,
     Prev,
     ResetWidgetPos,
+    Update,
     Quit,
 }
 

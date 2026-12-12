@@ -1,5 +1,7 @@
 //! Настройки WebView2 напрямую:
 //! - закрытие окна входа по window.close();
+//! - рекламные фреймы doubleclick не загружаются (каждый занимал свой процесс страницы);
+//! - очистка данных входа (кнопка в настройках);
 //! и снижение памяти (эксперименты прототипа):
 //! - MemoryUsageTargetLevel=Low, пока окно спрятано в трей;
 //! - блокировка аналитики и рекламы, которые грузит soundcloud.com.
@@ -9,9 +11,10 @@ use webview2_com::{
     CoTaskMemPWSTR,
     Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, ICoreWebView2_19,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2_13,
+        ICoreWebView2_19, ICoreWebView2_22, ICoreWebView2Profile2,
     },
-    WebResourceRequestedEventHandler, WindowCloseRequestedEventHandler,
+    ClearBrowsingDataCompletedHandler, WebResourceRequestedEventHandler, WindowCloseRequestedEventHandler,
 };
 use windows::core::{HSTRING, Interface, PWSTR};
 
@@ -76,6 +79,61 @@ pub fn close_on_script(w: &WebviewWindow) {
         let mut token = 0i64;
         if let Err(e) = core.add_WindowCloseRequested(&handler, &mut token) {
             crate::log(&format!("popup close handler failed: {e}"));
+        }
+    });
+}
+
+/// Рекламный фрейм doubleclick (cm.g.doubleclick.net) открывался в своём процессе страницы, 20–40 МБ.
+/// Отвечаем 204: навигация фрейма отменяется, и процесс для него не создаётся.
+/// Фреймы чужих сайтов видны обработчику только с фильтром «из любых источников» (ICoreWebView2_22).
+/// Google reCAPTCHA и окна входа не трогаем.
+pub fn block_ad_frames(w: &WebviewWindow) {
+    let _ = w.with_webview(|pv| unsafe {
+        let env = pv.environment();
+        let Ok(core) = pv.controller().CoreWebView2() else { return };
+        let filter = HSTRING::from("*doubleclick.net*");
+        let added = match core.cast::<ICoreWebView2_22>() {
+            Ok(c22) => c22.AddWebResourceRequestedFilterWithRequestSourceKinds(
+                &filter,
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+            ),
+            Err(_) => core.AddWebResourceRequestedFilter(&filter, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL),
+        };
+        let handler = WebResourceRequestedEventHandler::create(Box::new(move |_wv, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut raw = PWSTR::null();
+            args.Request()?.Uri(&mut raw)?;
+            let uri = CoTaskMemPWSTR::from(raw).to_string();
+            let host = url::Url::parse(&uri).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
+            if host == "doubleclick.net" || host.ends_with(".doubleclick.net") {
+                let resp = env.CreateWebResourceResponse(None, 204, &HSTRING::from("No Content"), &HSTRING::new())?;
+                args.SetResponse(&resp)?;
+                crate::BLOCKED_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            Ok(())
+        }));
+        let mut token = 0i64;
+        let r = core.add_WebResourceRequested(&handler, &mut token);
+        crate::log(&format!("ad frame blocker: filter {added:?}, handler {r:?}"));
+    });
+}
+
+/// Выйти из аккаунта: стереть куки, хранилище и кэш профиля (общего у всех окон), затем `done`.
+pub fn clear_browsing_data(w: &WebviewWindow, done: impl FnOnce() + Send + 'static) {
+    let _ = w.with_webview(move |pv| unsafe {
+        let profile = pv.controller().CoreWebView2().and_then(|c| c.cast::<ICoreWebView2_13>()).and_then(|c| c.Profile()).and_then(|p| p.cast::<ICoreWebView2Profile2>());
+        let profile = match profile {
+            Ok(p) => p,
+            Err(e) => return crate::log(&format!("clear data: no profile: {e}")),
+        };
+        let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |r| {
+            crate::log(&format!("browsing data cleared: {r:?}"));
+            done();
+            Ok(())
+        }));
+        if let Err(e) = profile.ClearBrowsingDataAll(&handler) {
+            crate::log(&format!("clear data failed: {e}"));
         }
     });
 }

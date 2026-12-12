@@ -282,3 +282,43 @@ pub fn thumbar_set_labels(labels: [String; 4]) {
         }
     });
 }
+
+// ---------- Список на значке в панели задач ----------
+
+/// Пункты «Задачи» в меню значка на панели задач (правый клик): ярлыки на эту же программу с командой
+/// (--play-pause …). Уже запущенная копия получает команду через cmd.request.
+pub fn set_jump_list(tasks: &[(String, &str)]) -> windows::core::Result<()> {
+    use windows::{
+        Win32::{
+            Storage::EnhancedStorage::PKEY_Title,
+            UI::Shell::{
+                Common::{IObjectArray, IObjectCollection},
+                DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW,
+                PropertiesSystem::IPropertyStore, ShellLink,
+            },
+        },
+        core::{HSTRING, Interface, PROPVARIANT},
+    };
+    let Ok(exe) = std::env::current_exe() else { return Ok(()) };
+    let exe = HSTRING::from(exe.as_os_str());
+    unsafe {
+        let list: ICustomDestinationList = CoCreateInstance(&DestinationList, None, CLSCTX_INPROC_SERVER)?;
+        let mut slots = 0u32;
+        let _removed: IObjectArray = list.BeginList(&mut slots)?;
+        let items: IObjectCollection = CoCreateInstance(&EnumerableObjectCollection, None, CLSCTX_INPROC_SERVER)?;
+        for (title, arg) in tasks {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            link.SetPath(&exe)?;
+            link.SetArguments(&HSTRING::from(*arg))?;
+            link.SetIconLocation(&exe, 0)?;
+            link.SetDescription(&HSTRING::from(title.as_str()))?;
+            let props: IPropertyStore = link.cast()?;
+            props.SetValue(&PKEY_Title, &PROPVARIANT::from(title.as_str()))?;
+            props.Commit()?;
+            items.AddObject(&link)?;
+        }
+        list.AddUserTasks(&items.cast::<IObjectArray>()?)?;
+        list.CommitList()?;
+    }
+    Ok(())
+}
