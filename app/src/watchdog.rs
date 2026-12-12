@@ -131,20 +131,7 @@ pub(crate) fn page_watch(app: &AppHandle) {
     if url.as_ref().is_some_and(|u| u.scheme() == "data") {
         return;
     }
-    if !OFFLINE.swap(true, Ordering::Relaxed) {
-        let mut s = PLAYER.lock().map(|p| p.clone()).unwrap_or_default();
-        if !s.is_object() {
-            s = json!({});
-        }
-        s["offline"] = json!(true);
-        s["playing"] = json!(false);
-        let _ = app.emit_to("widget", "state", &s);
-        discord::update(&s);
-        if PLAYING.swap(false, Ordering::Relaxed) {
-            #[cfg(windows)]
-            let _ = app.run_on_main_thread(|| win32::thumbar_set_playing(false));
-        }
-    }
+    mark_offline(app);
     if !loaded && RELOADED_BY_US.load(Ordering::Relaxed) {
         let a = app.clone();
         let _ = app.run_on_main_thread(move || recreate_main(&a));
@@ -160,6 +147,36 @@ pub(crate) fn page_watch(app: &AppHandle) {
     log(&format!("page is silent (offline or hung), reloading {target}"));
     RELOADED_BY_US.store(true, Ordering::Relaxed);
     let _ = w.navigate(target);
+}
+
+/// Нет связи: мини-плеер пишет «Нет соединения», Discord и кнопки на превью — «пауза».
+pub(crate) fn mark_offline(app: &AppHandle) {
+    if OFFLINE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    log("offline");
+    let mut s = PLAYER.lock().map(|p| p.clone()).unwrap_or_default();
+    if !s.is_object() {
+        s = json!({});
+    }
+    s["offline"] = json!(true);
+    s["playing"] = json!(false);
+    let _ = app.emit_to("widget", "state", &s);
+    discord::update(&s);
+    if PLAYING.swap(false, Ordering::Relaxed) {
+        #[cfg(windows)]
+        let _ = app.run_on_main_thread(|| win32::thumbar_set_playing(false));
+    }
+}
+
+/// Браузер сообщил, что сети нет (navigator.onLine), а музыка не играет: показать «Нет соединения».
+/// Страница сама вернётся на сайт, когда сеть появится.
+pub(crate) fn page_offline(app: &AppHandle) {
+    mark_offline(app);
+    let Some(w) = app.get_webview_window("main") else { return };
+    let Some(url) = w.url().ok().filter(url_policy::is_soundcloud) else { return };
+    log(&format!("browser is offline, showing the offline page (back to {url})"));
+    let _ = w.navigate(offline_page(&url));
 }
 
 /// Пересоздать главное окно с новым процессом страницы; видимость, размер и положение сохраняются.

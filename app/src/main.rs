@@ -1181,7 +1181,7 @@ pub fn player_cmd(app: &AppHandle, name: &str, arg: Value) {
 
 /// Состояние плеера от страницы (push-модель).
 #[tauri::command]
-fn player_event(app: AppHandle, state: Value) {
+fn player_event(app: AppHandle, mut state: Value) {
     let playing = state["playing"].as_bool().unwrap_or(false);
     let title = state["title"].as_str().unwrap_or("");
     let artist = state["artist"].as_str().unwrap_or("");
@@ -1190,8 +1190,15 @@ fn player_event(app: AppHandle, state: Value) {
         *b = Some(Instant::now());
     }
     RELOADED_BY_US.store(false, Ordering::Relaxed);
-    if OFFLINE.swap(false, Ordering::Relaxed) {
-        log("page is responding again");
+    let online = state["online"].as_bool() != Some(false);
+    if online {
+        if OFFLINE.swap(false, Ordering::Relaxed) {
+            log("page is responding again");
+        }
+    } else if !playing && !OFFLINE.load(Ordering::Relaxed) {
+        // играющий трек ещё доигрывает из буфера — его не прерываем
+        let a = app.clone();
+        let _ = app.run_on_main_thread(move || watchdog::page_offline(&a));
     }
     // в журнал — смена трека или паузы и отметка раз в минуту, а не каждая секунда
     let changed = LOGGED_STATE
@@ -1258,6 +1265,9 @@ fn player_event(app: AppHandle, state: Value) {
         });
     }
 
+    if OFFLINE.load(Ordering::Relaxed) {
+        state["offline"] = json!(true);
+    }
     let _ = app.emit_to("widget", "state", &state);
     discord::update(&state);
     if let Ok(mut p) = PLAYER.lock() {

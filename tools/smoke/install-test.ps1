@@ -27,6 +27,7 @@ if ($OldSetup) {
   Get-Process 'SoundCloud*' -ErrorAction SilentlyContinue | Stop-Process -Force
   Show-State 'after 1.x install'
   Check '1.x installed' ($null -ne (& $old1x))
+  $oldDir = Split-Path ((& $old1x | Get-ItemProperty).UninstallString -replace '^"([^"]+)".*$', '$1')
   New-Item -ItemType Directory -Force $updater | Out-Null
   Set-Content "$updater\installer.exe" 'old 1.x installer copy'
 }
@@ -43,7 +44,7 @@ Check 'no desktop shortcut' (-not (Test-Path "$env:USERPROFILE\Desktop\SoundClou
 if ($OldSetup) {
   Check '1.x removed from the program list' ($null -eq (& $old1x))
   Check '1.x updater cache removed' (-not (Test-Path $updater))
-  Check '1.x files gone' (-not (Test-Path "$dir\SoundCloud Desktop.exe"))
+  Check "1.x folder removed ($oldDir)" (-not (Test-Path $oldDir))
 }
 
 & (Join-Path $PSScriptRoot 'smoke.ps1') -Exe "$dir\SoundCloud.exe"

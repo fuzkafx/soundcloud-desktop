@@ -255,7 +255,8 @@ Function RemoveElectron
       DetailPrint "$(RemovingOld)"
       ${If} $5 != ""
         ExecWait '$4 _?=$5'
-        Delete "$5\Uninstall SoundCloud Desktop.exe"
+        ; _?= оставляет сам деинсталлятор («Uninstall SoundCloud.exe» или «Uninstall SoundCloud Desktop.exe»)
+        Delete "$5\Uninstall *.exe"
         ; не /r: всё своё деинсталлятор уже удалил, чужие файлы не трогаем
         RMDir "$5"
       ${Else}
