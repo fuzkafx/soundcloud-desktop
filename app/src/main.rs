@@ -287,6 +287,8 @@ fn popup(app: &AppHandle, url: Url, features: NewWindowFeatures) -> NewWindowRes
                     log(&format!("popup {l} closed"));
                 }
             });
+            #[cfg(windows)]
+            webview_tuning::close_on_script(&window);
             NewWindowResponse::Create { window }
         }
         Err(e) => {
@@ -623,6 +625,9 @@ fn start_watchdog(app: AppHandle) {
         let mut ticks: u64 = 0;
         #[cfg(windows)]
         let (mut was_desktop, mut temp_top) = (false, false);
+        // плеер уже возвращали на прошлой проверке: серия попыток пишется в журнал один раз
+        #[cfg(windows)]
+        let mut restoring = false;
         while !quitting() {
             std::thread::sleep(Duration::from_millis(300));
             ticks += 1;
@@ -660,8 +665,12 @@ fn start_watchdog(app: AppHandle) {
                 let class = win32::foreground().1;
                 let desktop = class == "WorkerW" || class == "Progman";
                 let h = WIDGET_HWND.load(Ordering::Relaxed);
-                if h != 0 && WIDGET_WANTED.load(Ordering::Relaxed) && win32::needs_restore(h, desktop) {
+                let lost = h != 0 && WIDGET_WANTED.load(Ordering::Relaxed) && win32::needs_restore(h, desktop);
+                if lost && !restoring {
                     log(&format!("widget restored (desktop={desktop})"));
+                }
+                restoring = lost;
+                if lost {
                     let _ = app.run_on_main_thread(move || {
                         let on_top = store().bool("widgetOnTop") || desktop;
                         win32::show_no_activate(h, on_top);
@@ -1144,6 +1153,15 @@ fn open_settings(app: &AppHandle) {
             .build()
         {
             Ok(w) => {
+                // окно могли закрыть во время записи сочетания, когда глобальные клавиши сняты
+                let a2 = a.clone();
+                w.on_window_event(move |e| {
+                    if let WindowEvent::Destroyed = e
+                        && !quitting()
+                    {
+                        apply_hotkeys(&a2);
+                    }
+                });
                 let _ = w.set_focus();
                 #[cfg(windows)]
                 if let Some(h) = hwnd_of(&w) {

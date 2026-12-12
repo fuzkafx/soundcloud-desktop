@@ -16,6 +16,8 @@ use crate::log;
 const CLIENT_ID: &str = "1571638526808690769";
 const ICON_URL: &str = "https://raw.githubusercontent.com/fuzkafx/soundcloud-desktop/main/assets/icon-512.png";
 const RETRY: Duration = Duration::from_secs(20);
+/// Статус повторяется и без изменений: иначе перезапуск Discord не заметить до смены трека.
+const RESEND: Duration = Duration::from_secs(30);
 
 enum Msg {
     Enable(bool),
@@ -243,6 +245,7 @@ fn worker(rx: mpsc::Receiver<Msg>, mut enabled: bool, mut label: String) {
     let mut next_try = Instant::now();
     let mut state = Value::Null;
     let mut sent = Sent::Nothing;
+    let mut sent_at = Instant::now();
     loop {
         // всё, что накопилось, — разом: важно только последнее состояние
         let mut msgs = Vec::new();
@@ -287,12 +290,18 @@ fn worker(rx: mpsc::Receiver<Msg>, mut enabled: bool, mut label: String) {
             log("discord: connected");
             sent = Sent::Nothing;
         }
-        if let Some(c) = conn.as_mut()
-            && let Err(e) = push(c, &state, &label, &mut sent)
-        {
-            log(&format!("discord: disconnected: {e}"));
-            conn = None;
-            next_try = Instant::now() + RETRY;
+        if sent_at.elapsed() >= RESEND {
+            sent = Sent::Nothing;
+        }
+        if let Some(c) = conn.as_mut() {
+            let nonce = c.nonce;
+            if let Err(e) = push(c, &state, &label, &mut sent) {
+                log(&format!("discord: disconnected: {e}"));
+                conn = None;
+                next_try = Instant::now() + RETRY;
+            } else if c.nonce != nonce {
+                sent_at = Instant::now();
+            }
         }
     }
 }

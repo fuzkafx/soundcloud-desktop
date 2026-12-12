@@ -1,4 +1,6 @@
-//! Снижение памяти WebView2 (эксперименты прототипа):
+//! Настройки WebView2 напрямую:
+//! - закрытие окна входа по window.close();
+//! и снижение памяти (эксперименты прототипа):
 //! - MemoryUsageTargetLevel=Low, пока окно спрятано в трей;
 //! - блокировка аналитики и рекламы, которые грузит soundcloud.com.
 
@@ -9,7 +11,7 @@ use webview2_com::{
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, ICoreWebView2_19,
     },
-    WebResourceRequestedEventHandler,
+    WebResourceRequestedEventHandler, WindowCloseRequestedEventHandler,
 };
 use windows::core::{HSTRING, Interface, PWSTR};
 
@@ -58,6 +60,24 @@ fn blocked(uri: &str) -> bool {
     }
     // google.com/ccm/collect, google.com/pagead — счётчики конверсий на основном домене Google
     (host == "www.google.com" || host == "google.com") && (u.path().starts_with("/ccm/") || u.path().starts_with("/pagead/"))
+}
+
+/// window.close() в окне входа (Google / Apple / Facebook после успешного входа).
+/// wry на это уничтожает только саму веб-панель, и остаётся пустое белое окно — закрываем окно целиком.
+pub fn close_on_script(w: &WebviewWindow) {
+    let window = w.clone();
+    let _ = w.with_webview(move |pv| unsafe {
+        let Ok(core) = pv.controller().CoreWebView2() else { return };
+        let handler = WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+            crate::log(&format!("{} closed by page", window.label()));
+            let _ = window.destroy();
+            Ok(())
+        }));
+        let mut token = 0i64;
+        if let Err(e) = core.add_WindowCloseRequested(&handler, &mut token) {
+            crate::log(&format!("popup close handler failed: {e}"));
+        }
+    });
 }
 
 /// Пока окно скрыто, просим WebView2 держать минимум памяти (кэши, неактивные ресурсы).

@@ -44,6 +44,7 @@ RequestExecutionLevel user
 ; настройки (общие с Electron-версией) и профиль WebView2 (вход в аккаунт, кэш, журнал)
 !define DATA "$APPDATA\SoundCloud Desktop"
 !define WEBDATA "$LOCALAPPDATA\com.github.soundcloud-desktop"
+!define UPDATER "$LOCALAPPDATA\soundcloud-desktop-updater"
 !define WEBVIEW2 "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
 Name "${APPNAME}"
@@ -181,7 +182,27 @@ Function RemoveElectron
     StrCpy $3 $2 20
     ${If} $3 == "SoundCloud Desktop 1"
       ReadRegStr $4 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\$1" "QuietUninstallString"
-      ReadRegStr $5 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\$1" "InstallLocation"
+      ; electron-builder пишет путь не в ключ удаления, а в HKCU\Software\<тот же GUID>
+      ReadRegStr $5 HKCU "Software\$1" "InstallLocation"
+      ${If} $5 == ""
+        ; запасной путь: папка деинсталлятора из UninstallString ("C:\...\Uninstall ....exe" /currentuser)
+        ReadRegStr $6 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\$1" "UninstallString"
+        StrCpy $7 $6 1
+        ${If} $7 == '"'
+          StrCpy $6 $6 "" 1
+          StrCpy $8 0
+          ${Do}
+            StrCpy $7 $6 1 $8
+            ${If} $7 == '"'
+            ${OrIf} $7 == ""
+              ${Break}
+            ${EndIf}
+            IntOp $8 $8 + 1
+          ${Loop}
+          StrCpy $6 $6 $8
+          ${GetParent} $6 $5
+        ${EndIf}
+      ${EndIf}
       ${If} $4 == ""
         ReadRegStr $4 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\$1" "UninstallString"
         StrCpy $4 "$4 /S"
@@ -190,7 +211,8 @@ Function RemoveElectron
       ${If} $5 != ""
         ExecWait '$4 _?=$5'
         Delete "$5\Uninstall SoundCloud Desktop.exe"
-        RMDir /r "$5"
+        ; не /r: всё своё деинсталлятор уже удалил, чужие файлы не трогаем
+        RMDir "$5"
       ${Else}
         ExecWait '$4'
       ${EndIf}
@@ -237,6 +259,8 @@ Section "Install"
   !insertmacro CLOSE_APP
   Call RemoveElectron
   Call CleanElectronProfile
+  ; копия установщика 1.x для автообновления (больше 100 МБ)
+  RMDir /r "${UPDATER}"
 
   SetOutPath "$INSTDIR"
   SetOverwrite on
@@ -288,6 +312,7 @@ Section "un.$(UnProgram)" UnProgram
   DeleteRegValue HKCU "${APPROVEDKEY}" "electron.app.SoundCloud Desktop"
   DeleteRegKey HKCU "${UNKEY}"
   DeleteRegKey HKCU "${APPKEY}"
+  RMDir /r "${UPDATER}"
 SectionEnd
 
 Section "un.$(UnData)" UnData
