@@ -511,7 +511,7 @@
   document.addEventListener('wheel', (e) => {
     let steps;
     if (e.wheelDeltaY && e.wheelDeltaY % 120 === 0) {
-      steps = -e.wheelDeltaY / 120;
+      steps = Math.sign(e.deltaY) * Math.abs(e.wheelDeltaY) / 120; // направление — только по deltaY
       wheelAcc = 0;
     } else {
       const d = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;

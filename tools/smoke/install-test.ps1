@@ -22,10 +22,13 @@ $shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\SoundCloud.lnk"
 $updater = "$env:LOCALAPPDATA\soundcloud-desktop-updater"
 
 if ($OldSetup) {
-  Start-Process $OldSetup -ArgumentList '/S', '/currentuser' -Wait
-  # установщик electron-builder иногда возвращается раньше, чем допишет реестр
-  $end = (Get-Date).AddSeconds(60)
-  while (-not (& $old1x) -and (Get-Date) -lt $end) { Start-Sleep 1 }
+  # установщик electron-builder иногда возвращается раньше, чем допишет реестр, а изредка молча не ставит ничего
+  for ($try = 1; $try -le 3 -and -not (& $old1x); $try++) {
+    $o = Start-Process $OldSetup -ArgumentList '/S', '/currentuser' -Wait -PassThru
+    "1.x installer, try ${try}: exit code $($o.ExitCode)"
+    $end = (Get-Date).AddSeconds(30)
+    while (-not (& $old1x) -and (Get-Date) -lt $end) { Start-Sleep 1 }
+  }
   Start-Sleep 3
   Get-Process 'SoundCloud*' -ErrorAction SilentlyContinue | Stop-Process -Force
   Show-State 'after 1.x install'
