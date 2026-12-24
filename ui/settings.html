@@ -1,287 +1,710 @@
 <!doctype html>
-<html>
+<html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; frame-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost">
 <title>Settings</title>
 <style>
-  /* Графитовая шкала нейтральных, акцент только на включённых переключателях и главной кнопке */
-  :root { --bg: #fafafa; --card: #ffffff; --raised: #f4f4f5; --fg: #171717; --dim: #525252; --muted: #737373; --line: rgba(23,23,23,.08); --acc: #ff5500; --ctl: #e4e4e7; --ease: cubic-bezier(0.22, 1, 0.36, 1); }
-  @media (prefers-color-scheme: dark) { :root { --bg: #141415; --card: #19191b; --raised: #232325; --fg: #ededed; --dim: #a1a1a6; --muted: #85858b; --line: rgba(237,237,237,.08); --ctl: #2e2e31; } }
-  * { box-sizing: border-box; margin: 0; }
-  body { background: var(--bg); color: var(--fg); font: 14px/1.43 "Segoe UI Variable Text", "Segoe UI", sans-serif; padding: 24px 24px 32px; }
-  h1 { font-size: 24px; font-weight: 500; line-height: 1.15; margin-bottom: 8px; }
-  h2 { font-size: 13px; font-weight: 500; color: var(--dim); margin: 24px 4px 8px; }
-  .card { background: var(--card); border-radius: 12px; border: 1px solid var(--line); }
-  .row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; min-height: 48px; }
-  .row + .row { border-top: 1px solid var(--line); }
-  .row label.l { flex: 1; min-width: 0; }
-  .hint { display: block; color: var(--muted); font-size: 12px; line-height: 16px; margin-top: 4px; }
-  .row.sub { padding-left: 36px; }
-  .row.disabled { opacity: .45; pointer-events: none; }
-  /* переключатель 40×24, бегунок 16 с полем 4 */
-  .sw { position: relative; width: 40px; height: 24px; flex: none; }
-  .sw input { opacity: 0; position: absolute; inset: 0; margin: 0; cursor: pointer; z-index: 1; }
-  .sw i { position: absolute; inset: 0; border-radius: 12px; background: var(--ctl); transition: background-color 150ms var(--ease); }
-  .sw i::after { content: ""; position: absolute; top: 4px; left: 4px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform 150ms var(--ease); box-shadow: 0 1px 2px rgba(0,0,0,.2); }
-  .sw input:checked + i { background: var(--acc); }
-  .sw input:checked + i::after { transform: translateX(16px); }
-  .sw input:focus-visible + i { outline: 2px solid var(--acc); outline-offset: 2px; }
-  /* сегменты: внешний радиус 8, поле 2, внутренний 6 */
-  .seg { display: inline-flex; background: var(--ctl); border-radius: 8px; padding: 2px; flex-wrap: wrap; }
-  .seg button { border: 0; background: none; color: var(--dim); font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 6px; cursor: pointer; transition: background-color 150ms var(--ease), color 150ms var(--ease); }
-  .seg button:hover { color: var(--fg); }
-  .seg button.on { background: var(--card); color: var(--fg); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
-  .seg button:focus-visible, .btn:focus-visible, .swatches button:focus-visible, .foot a:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
-  input[type=range] { width: 160px; accent-color: var(--acc); }
-  .val { width: 44px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .swatches { display: flex; gap: 8px; align-items: center; }
-  .swatches button { width: 24px; height: 24px; border-radius: 50%; border: 2px solid transparent; outline-offset: 2px; cursor: pointer; padding: 0; transition: border-color 150ms var(--ease); }
-  .swatches button.on { border-color: var(--fg); }
-  .swatches input[type=color] { width: 24px; height: 24px; border: 0; padding: 0; background: none; cursor: pointer; }
-  .actions { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
-  .btn { border: 1px solid var(--line); background: var(--raised); color: var(--fg); font: inherit; height: 36px; padding: 0 16px; border-radius: 8px; cursor: pointer; transition: background-color 150ms var(--ease), transform 120ms var(--ease); }
-  .btn:hover { background: var(--ctl); }
-  .btn:active { transform: scale(.98); }
-  .btn.pri { background: var(--acc); border-color: transparent; color: #fff; }
-  .btn.pri:hover { background: var(--acc); filter: brightness(1.08); }
-  /* горячие клавиши: сочетание как набор клавиш-колпачков */
-  #hkRows .row { border-top: 1px solid var(--line); }
-  .hk { display: inline-flex; gap: 4px; align-items: center; min-width: 140px; justify-content: flex-end; min-height: 32px;
-    border: 1px solid transparent; border-radius: 8px; padding: 0 8px; background: none; color: var(--fg); font: inherit; cursor: pointer;
-    transition: background-color 150ms var(--ease), border-color 150ms var(--ease); }
-  .hk:hover { background: var(--raised); }
-  .hk:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
-  .hk.rec { border-color: var(--acc); background: var(--raised); color: var(--dim); }
-  .hk kbd { font: 12px/20px "Segoe UI Variable Text", "Segoe UI", sans-serif; padding: 0 6px; border-radius: 4px;
-    background: var(--raised); border: 1px solid var(--line); box-shadow: inset 0 -1px 0 var(--line); color: var(--fg); }
-  .hk .none { color: var(--muted); font-size: 13px; }
-  .hk-warn { display: block; color: #e5484d; font-size: 12px; margin-top: 4px; }
-  .row.disabled .hk { pointer-events: none; }
-  /* настройки, которых в этой версии ещё нет (payload.unsupported), скрыты */
+/* Hallmark · genre: modern-minimal · shape: app screen · theme: none (the app's own graphite) · signature: the stage — the user's desktop with the real mini player on it, and a drawn keyboard with the assigned keys lit · built: the project · redesign: full · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S5 R4 V4 · weakest: H, two dense columns compete under the stage; group heads muted, one control column per side, colour only inside the stage */
+/* Hallmark · dropped the ids clearData, preview, resetPos, swatches, ver · each control lives on under a new id: outYes, showWidget, corner, colors, updStatus
+ * waive 24b: the slider thumb is centred on its 4px track, which takes -6px */
+
+  /* Окно нейтральное: цвет есть только в «сцене» — на рабочем столе с мини-плеером и на клавиатуре. */
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f6f7; --raised: #fdfdfd; --ctl: #e6e6ea; --ctl-hover: #dcdce1; --ctl-on: #fdfdfd; --well: #ececef;
+    --line: rgba(23, 23, 26, .09); --line-2: rgba(23, 23, 26, .2);
+    --ink: #18181b; --ink-2: #56565e; --ink-3: #66666f; --knob: #fdfdfd; --warn: #a03a00; --bad: #b3261e;
+    --acc: #ff5500; --on-acc: #1b0a00;
+    --mark: #ffffff; --mark-shadow: drop-shadow(0 0 2px rgba(0, 0, 0, .55));
+    --shadow-knob: 0 0 0 1px rgba(0, 0, 0, .16), 0 1px 2px rgba(0, 0, 0, .24);
+    --font: "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    --ease: cubic-bezier(.22, 1, .36, 1); --dur-micro: 120ms; --dur-short: 240ms;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151516; --raised: #1c1c1e; --ctl: #2a2a2d; --ctl-hover: #343438; --ctl-on: #3f3f44; --well: #0f0f10;
+      --line: rgba(237, 237, 240, .08); --line-2: rgba(237, 237, 240, .18);
+      --ink: #ededf0; --ink-2: #a8a8b0; --ink-3: #8d8d96; --knob: #fafafa; --warn: #ffab7a; --bad: #ff8f87;
+    }
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { overflow-x: clip; }
+  html { height: 100%; scrollbar-color: var(--line-2) transparent; }
+  body { min-height: 100%; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: 14px/20px var(--font); user-select: none; cursor: default; }
+  ::selection { background: var(--ink); color: var(--bg); }
   [hidden] { display: none !important; }
-  .foot { color: var(--muted); font-size: 12px; margin-top: 24px; text-align: center; }
-  .foot a { color: inherit; }
+  button { font: inherit; color: inherit; background: none; border: 0; }
+  label { cursor: inherit; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  :is(.sw, .hk):disabled { opacity: .45; cursor: not-allowed; }
+  .btn:is(:disabled, [aria-disabled="true"]) { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--ink-3); cursor: not-allowed; }
+
+  /* ---- Шапка ---- */
+  .bar { position: sticky; top: 0; z-index: 3; flex: none; display: flex; align-items: center; gap: 4px; min-height: 56px; padding: 8px 20px; background: var(--bg); }
+  .tabs { display: flex; gap: 4px; margin-right: auto; }
+  .tab { height: 36px; padding: 0 16px 0 12px; border-radius: 8px; display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-weight: 500; white-space: nowrap; transition: background-color var(--dur-micro) var(--ease), color var(--dur-micro) var(--ease); }
+  .tab svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .tab:hover { color: var(--ink); }
+  .tab:active { background: var(--ctl-hover); }
+  .tab[aria-selected="true"] { background: var(--ctl); color: var(--ink); }
+  .btn { height: 32px; padding: 0 16px; border-radius: 8px; flex: none; background: var(--ctl); font-size: 13px; font-weight: 500; white-space: nowrap; transition: background-color var(--dur-micro) var(--ease), transform var(--dur-micro) var(--ease); }
+  .btn:hover { background: var(--ctl-hover); }
+  .btn:active { transform: scale(.98); }
+  .btn.pri { background: var(--ink); color: var(--bg); }
+  .btn.pri:hover { background: var(--ink-2); }
+
+  /* ---- Сцена ---- */
+  .stage { position: relative; flex: none; height: 228px; overflow: hidden; background: var(--well); }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .stage iframe { position: absolute; left: 0; top: 0; border: 0; color-scheme: light; transform-origin: 0 0; pointer-events: none; }
+  .stage.live iframe { transition: transform var(--dur-short) var(--ease); }
+  .mark { position: absolute; width: 48px; height: 48px; display: grid; place-items: center; border-radius: 12px; }
+  .mark::before { content: ""; width: 14px; height: 14px; border: 0 solid var(--mark); filter: var(--mark-shadow); opacity: .85; transition: transform var(--dur-micro) var(--ease), opacity var(--dur-micro) var(--ease); }
+  .mark:hover::before { transform: scale(1.35); opacity: 1; }
+  .mark:active::before { transform: scale(1.15); }
+  .mark:focus-visible { outline-color: var(--mark); outline-offset: -8px; }
+  .mark.tl { left: 4px; top: 4px; } .mark.tl::before { border-width: 2px 0 0 2px; border-radius: 4px 0 0; }
+  .mark.tr { right: 4px; top: 4px; } .mark.tr::before { border-width: 2px 2px 0 0; border-radius: 0 4px 0 0; }
+  .mark.bl { left: 4px; bottom: 4px; } .mark.bl::before { border-width: 0 0 2px 2px; border-radius: 0 0 0 4px; }
+  .mark.br { right: 4px; bottom: 4px; } .mark.br::before { border-width: 0 2px 2px 0; border-radius: 0 0 4px; }
+
+  .stage.board { height: 268px; display: grid; place-items: center; }
+  .kb { display: grid; gap: 4px; transition: opacity var(--dur-short) var(--ease); }
+  .kb.off { opacity: .4; }
+  .kb > div { display: flex; gap: 4px; }
+  .k { height: 36px; flex: none; border-radius: 7px; display: grid; place-items: center; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink-3); font-size: 12px; transition: background-color var(--dur-micro) var(--ease), color var(--dur-micro) var(--ease), opacity var(--dur-micro) var(--ease); }
+  .k svg { width: 16px; height: 16px; fill: currentColor; }
+  .k.mod { background: var(--ctl-on); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--ink); }
+  .k.act { background: var(--acc); box-shadow: none; color: var(--on-acc); }
+  .k.busy { background: var(--raised); box-shadow: inset 0 0 0 2px var(--acc); color: var(--ink); }
+  .k.quiet { opacity: .35; }
+
+  /* ---- Строки ---- */
+  .page { flex: 1; display: flex; flex-direction: column; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 48px; padding: 20px 28px 0; }
+  .page > .cols:last-of-type { padding-bottom: 20px; }
+  .group + .group { margin-top: 20px; }
+  h2 { font: 500 13px/20px var(--font); color: var(--ink-3); padding-bottom: 4px; text-wrap: balance; }
+  .row { min-height: 40px; display: flex; align-items: center; gap: 16px; }
+  .row.two { padding: 8px 0; }
+  .l { flex: 1; min-width: 0; }
+  .l.fix { flex: none; width: 112px; }
+  .h { color: var(--ink-3); font-size: 12px; line-height: 16px; margin-top: 2px; text-wrap: pretty; }
+  .row.sub .l { color: var(--ink-2); }
+  .row.na .l { opacity: .45; }
+  .pair { display: flex; gap: 8px; }
+
+  .sw { appearance: none; flex: none; position: relative; width: 36px; height: 20px; border-radius: 10px; background: var(--ctl); box-shadow: inset 0 0 0 1px var(--line-2); transition: background-color var(--dur-micro) var(--ease); }
+  .sw::before { content: ""; position: absolute; left: 4px; top: 4px; width: 12px; height: 12px; border-radius: 6px; background: var(--ink-2); transition: transform var(--dur-short) var(--ease), background-color var(--dur-micro) var(--ease); }
+  .sw::after { content: ""; position: absolute; inset: -10px -8px; } /* попасть легче, чем видно */
+  .sw:hover:not(:disabled) { background: var(--ctl-hover); }
+  .sw:checked, .sw:checked:hover:not(:disabled) { background: var(--ink); box-shadow: none; }
+  .sw:checked::before { transform: translateX(16px); background: var(--bg); }
+
+  .seg { flex: none; display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--ctl); }
+  .seg label { position: relative; height: 28px; padding: 0 12px; border-radius: 6px; display: grid; place-items: center; color: var(--ink-2); font-size: 13px; white-space: nowrap; transition: background-color var(--dur-micro) var(--ease), color var(--dur-micro) var(--ease); }
+  .seg input { appearance: none; position: absolute; inset: 0; border-radius: inherit; }
+  .seg label:hover { color: var(--ink); }
+  .seg label:active { background: var(--ctl-hover); }
+  .seg label:has(:checked) { background: var(--ctl-on); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
+
+  .dots { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+  .dot { appearance: none; flex: none; position: relative; width: 22px; height: 22px; border-radius: 11px; background: var(--c); box-shadow: inset 0 0 0 1px var(--line-2); transition: transform var(--dur-micro) var(--ease); }
+  .dot::after { content: ""; position: absolute; inset: -9px -4px; }
+  .dot:hover { transform: scale(1.1); }
+  .dot:active { transform: scale(.95); }
+  .dot.on, .dot:checked { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink); }
+  .dot:focus-visible, .dot:focus-within { outline: 2px solid var(--ink); outline-offset: 6px; }
+  .dot.own { display: grid; place-items: center; background: var(--c, var(--ctl)); color: var(--ink-2); }
+  .dot.own svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  .dot.own.on svg { visibility: hidden; }
+  .dot.own input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+
+  .range { appearance: none; flex: 1; min-width: 0; height: 32px; background: none; --x: calc(8px + (100% - 16px) * var(--p, 0)); }
+  .range::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--ink-2) var(--x), var(--ctl) var(--x)); }
+  .range::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 8px; background: var(--knob); box-shadow: var(--shadow-knob); transition: transform var(--dur-micro) var(--ease); }
+  .range:hover::-webkit-slider-thumb { transform: scale(1.1); }
+  .range:active::-webkit-slider-thumb { transform: scale(1.2); }
+  .range:focus-visible { outline: none; }
+  .range:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .val { flex: none; width: 44px; text-align: right; color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+
+  .corners { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; width: 60px; height: 40px; padding: 4px; border-radius: 8px; background: var(--ctl); }
+  .corners input { appearance: none; border-radius: 4px; background: var(--line-2); transition: background-color var(--dur-micro) var(--ease); }
+  .corners input:hover { background: var(--ink-3); }
+  .corners input:active { background: var(--ink-2); }
+  .corners input:checked { background: var(--ink); }
+
+  /* ---- Клавиши ---- */
+  .hk { min-height: 32px; padding: 4px; margin-right: -4px; border-radius: 8px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex: none; transition: background-color var(--dur-micro) var(--ease); }
+  .hk:hover { background: var(--ctl); }
+  .hk:active { background: var(--ctl-hover); }
+  .hk:hover kbd { background: var(--ctl-hover); }
+  .hk kbd { min-width: 24px; height: 24px; padding: 0 8px; border-radius: 6px; display: grid; place-items: center; background: var(--ctl); box-shadow: inset 0 -1px 0 var(--line-2); font: 500 12px/1 var(--font); }
+  .hk .none { padding: 0 8px; color: var(--ink-3); font-size: 13px; }
+  .hk.rec { background: var(--ctl); padding: 4px 8px; }
+  .hk.rec kbd { background: var(--ctl-on); }
+  .msg { color: var(--warn); font-size: 12px; line-height: 16px; margin-top: 2px; text-wrap: pretty; }
+  .row:has(.msg:not(:empty)) { padding: 4px 0; }
+
+  /* ---- Основное ---- */
+  .card { color: var(--ink); margin-top: 8px; border-radius: 12px; padding: 16px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
+  .card .cap { font-size: 12px; line-height: 16px; color: var(--ink-2); }
+  .card .in { display: flex; align-items: center; gap: 12px; margin-top: 12px; transition: opacity var(--dur-short) var(--ease); }
+  .card.wait .in { opacity: .45; }
+  .card img { flex: none; width: 72px; height: 72px; border-radius: 8px; object-fit: cover; background: var(--ctl); }
+  .card .tx { flex: 1; min-width: 0; }
+  .card .t, .card .a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: plaintext; text-align: left; }
+  .card .t { font-weight: 600; }
+  .card .a { color: var(--ink-2); font-size: 13px; }
+  .card .time { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--ink-3); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
+  .meter { flex: 1; height: 4px; border-radius: 2px; background: var(--ctl); overflow: hidden; }
+  .meter i { display: block; height: 100%; background: var(--ink); transform-origin: 0 0; transform: scaleX(var(--p, 0)); }
+  #updBar { margin-top: 8px; }
+  .foot { margin-top: auto; padding: 20px 28px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 24px; color: var(--ink-3); font-size: 12px; line-height: 16px; }
+  .link { color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; border-radius: 4px; }
+  .link:hover { color: var(--ink); }
+  .link:active { color: var(--ink-3); }
+  .fail { margin: auto; padding: 28px; max-width: 420px; text-align: center; display: grid; justify-items: center; gap: 16px; }
+
+  @media (max-width: 760px) {
+    .bar { flex-wrap: wrap; padding: 8px 12px; }
+    .tab { padding: 0 12px; }
+    .tab svg { display: none; }
+    .cols { grid-template-columns: minmax(0, 1fr); padding: 20px 20px 0; }
+    .cols > * + * { margin-top: 20px; }
+    .keys > * + * { margin-top: 0; }
+    .head2 { display: none; }
+    .stage.board { display: none; }
+    .foot { padding: 20px; }
+  }
+  @media (max-width: 520px) {
+    .row.wrap { flex-wrap: wrap; gap: 4px 16px; padding: 8px 0; }
+    .row.wrap .l { flex-basis: 100%; }
+    .row.wrap .dots { margin-left: 0; padding: 4px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+  }
+  @media (forced-colors: active) {
+    .sw, .corners input, .k, .dot, .range::-webkit-slider-runnable-track, .meter { forced-color-adjust: none; }
+    .sw, .corners input, .k { background: Canvas; box-shadow: inset 0 0 0 1px CanvasText; color: CanvasText; }
+    .sw::before { background: CanvasText; }
+    .sw:checked, .corners input:checked, .k.act { background: Highlight; color: HighlightText; }
+    .sw:checked::before { background: HighlightText; }
+    .range::-webkit-slider-runnable-track, .meter { background: GrayText; }
+    .range::-webkit-slider-thumb, .meter i { background: Highlight; forced-color-adjust: none; }
+    .tab[aria-selected="true"], .seg label:has(:checked) { outline: 2px solid Highlight; outline-offset: -2px; }
+    .btn, .hk, .card { border: 1px solid ButtonBorder; }
+  }
 </style>
 </head>
 <body>
-<h1 data-t="settingsTitle"></h1>
+<header class="bar" id="bar" hidden>
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" id="tab-main" aria-controls="page-main"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></svg><span data-t="tabMain"></span></button>
+    <button class="tab" role="tab" id="tab-widget" aria-controls="page-widget"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4"/><rect width="10" height="7" x="12" y="13" rx="2"/></svg><span data-t="tabWidget"></span></button>
+    <button class="tab" role="tab" id="tab-keys" aria-controls="page-keys"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 8h.01M12 12h.01M14 8h.01M16 12h.01M18 8h.01M6 8h.01M7 16h10M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/></svg><span data-t="tabKeys"></span></button>
+  </div>
+  <button class="btn" id="showWidget" data-tab="widget" hidden></button>
+  <button class="btn" id="resetHotkeys" data-tab="keys" data-t="hkReset" hidden></button>
+</header>
 
-<h2 data-t="secGeneral"></h2>
-<div class="card">
-  <div class="row"><label class="l" data-t="language"></label>
-    <div class="seg" data-key="language" data-opts="auto:langAuto,ru:Русский,en:English"></div></div>
-  <div class="row"><label class="l" for="closeToTray"><span data-t="closeToTray"></span><span class="hint" data-t="closeToTrayHint"></span></label>
-    <span class="sw"><input type="checkbox" id="closeToTray"><i></i></span></div>
-  <div class="row" data-feature="autostart"><label class="l" for="autostart" data-t="autostart"></label>
-    <span class="sw"><input type="checkbox" id="autostart"><i></i></span></div>
-  <div class="row sub" data-dep="autostart" data-feature="autostart"><label class="l" for="autostartHidden" data-t="autostartHidden"></label>
-    <span class="sw"><input type="checkbox" id="autostartHidden"><i></i></span></div>
-  <div class="row" data-feature="discord"><label class="l" for="discord"><span data-t="discord"></span><span class="hint" data-t="discordHint"></span></label>
-    <span class="sw"><input type="checkbox" id="discord"><i></i></span></div>
-  <div class="row"><label class="l" for="resumeOnStart"><span data-t="resumeOnStart"></span><span class="hint" data-t="resumeOnStartHint"></span></label>
-    <span class="sw"><input type="checkbox" id="resumeOnStart"><i></i></span></div>
-</div>
+<main class="page" id="page-main" role="tabpanel" aria-labelledby="tab-main" hidden>
+  <div class="cols">
+    <div>
+      <section class="group">
+        <h2 data-t="secStart"></h2>
+        <div class="row"><label class="l" for="autostart" data-t="autostart"></label><input class="sw" type="checkbox" role="switch" id="autostart"></div>
+        <div class="row sub"><label class="l" for="autostartHidden" data-t="autostartHidden"></label><input class="sw" type="checkbox" role="switch" id="autostartHidden" data-dep="autostart"></div>
+        <div class="row two"><div class="l"><label for="resumeOnStart" data-t="resumeOnStart"></label><p class="h" id="h-resume" data-t="resumeOnStartHint"></p></div><input class="sw" type="checkbox" role="switch" id="resumeOnStart" aria-describedby="h-resume"></div>
+      </section>
+      <section class="group">
+        <h2 data-t="secWindow"></h2>
+        <div class="row two"><div class="l"><label for="closeToTray" data-t="closeToTray"></label><p class="h" id="h-close" data-t="closeToTrayHint"></p></div><input class="sw" type="checkbox" role="switch" id="closeToTray" aria-describedby="h-close"></div>
+      </section>
+      <section class="group">
+        <h2 id="l-lang" data-t="language"></h2>
+        <div class="row"><div class="seg" role="radiogroup" aria-labelledby="l-lang" data-key="language" data-opts="auto:langAuto,ru:=Русский,en:=English"></div></div>
+      </section>
+    </div>
+    <div>
+      <section class="group">
+        <h2>Discord</h2>
+        <div class="row"><label class="l" for="discord" data-t="discord"></label><input class="sw" type="checkbox" role="switch" id="discord" aria-describedby="dcCap"></div>
+        <div class="card" id="dc">
+          <p class="cap" id="dcCap" role="status"></p>
+          <div class="in">
+            <img id="dcArt" src="data:," alt="">
+            <div class="tx">
+              <div class="t" id="dcTitle"></div>
+              <div class="a" id="dcArtist"></div>
+              <div class="time"><span id="dcPos"></span><span class="meter" id="dcBar"><i></i></span><span id="dcDur"></span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="group">
+        <h2 data-t="secUpdates"></h2>
+        <div class="row two">
+          <div class="l" role="status"><div id="updStatus"></div><p class="h" id="updHint"></p><div class="meter" id="updBar" hidden><i></i></div></div>
+          <button class="btn" id="updBtn"></button>
+        </div>
+        <div class="row"><label class="l" for="checkUpdates" data-t="checkUpdates"></label><input class="sw" type="checkbox" role="switch" id="checkUpdates"></div>
+      </section>
+    </div>
+  </div>
+  <div class="cols">
+    <section>
+      <h2 data-t="secHelp"></h2>
+      <div class="row two">
+        <div class="l"><div id="outTitle"></div><p class="h" id="outHint"></p></div>
+        <div class="pair"><button class="btn" id="outYes"></button><button class="btn" id="outNo" data-t="cancel" hidden></button></div>
+      </div>
+    </section>
+    <section>
+      <h2 class="head2" aria-hidden="true">&nbsp;</h2>
+      <div class="row two"><div class="l"><div data-t="logTitle"></div><p class="h" data-t="logHint"></p></div><button class="btn" id="openLog" data-t="openLog"></button></div>
+    </section>
+  </div>
+  <footer class="foot"><span data-t="about"></span><button class="link" id="repo" data-t="repo"></button></footer>
+</main>
 
-<h2 data-t="secWidget"></h2>
-<div class="card">
-  <div class="row"><label class="l" for="widgetOnTray" data-t="widgetOnTray"></label>
-    <span class="sw"><input type="checkbox" id="widgetOnTray"><i></i></span></div>
-  <div class="row"><label class="l" for="widgetOnMinimize" data-t="widgetOnMinimize"></label>
-    <span class="sw"><input type="checkbox" id="widgetOnMinimize"><i></i></span></div>
-  <div class="row"><label class="l" for="widgetHideIdle" data-t="widgetHideIdle"></label>
-    <span class="sw"><input type="checkbox" id="widgetHideIdle"><i></i></span></div>
-  <div class="row"><label class="l" for="widgetOnTop" data-t="widgetOnTop"></label>
-    <span class="sw"><input type="checkbox" id="widgetOnTop"><i></i></span></div>
-  <div class="row"><label class="l" for="widgetSnap" data-t="widgetSnap"></label>
-    <span class="sw"><input type="checkbox" id="widgetSnap"><i></i></span></div>
-  <div class="row"><label class="l" for="widgetLock" data-t="widgetLock"></label>
-    <span class="sw"><input type="checkbox" id="widgetLock"><i></i></span></div>
-  <div class="row"><label class="l" for="widgetShowVolume"><span data-t="widgetShowVolume"></span><span class="hint" data-t="wheelHint"></span></label>
-    <span class="sw"><input type="checkbox" id="widgetShowVolume"><i></i></span></div>
-  <div class="row"><label class="l" for="widgetShowExtra" data-t="widgetShowExtra"></label>
-    <span class="sw"><input type="checkbox" id="widgetShowExtra"><i></i></span></div>
-</div>
+<main class="page" id="page-widget" role="tabpanel" aria-labelledby="tab-widget" hidden>
+  <div class="stage" id="desk">
+    <canvas id="wall" aria-hidden="true"></canvas>
+    <button class="mark tl" data-corner="tl"></button><button class="mark tr" data-corner="tr"></button><button class="mark bl" data-corner="bl"></button><button class="mark br" data-corner="br"></button>
+    <iframe id="player" src="widget.html#preview" tabindex="-1" inert></iframe>
+  </div>
+  <div class="cols">
+    <div>
+      <section class="group">
+        <h2 data-t="secLook"></h2>
+        <div class="row wrap"><span class="l" id="l-size" data-t="widgetSize"></span><div class="seg" role="radiogroup" aria-labelledby="l-size" data-key="widgetSize" data-opts="normal:sizeNormal,compact:sizeCompact"></div></div>
+        <div class="row wrap"><span class="l" id="l-theme" data-t="theme"></span><div class="seg" role="radiogroup" aria-labelledby="l-theme" data-key="widgetTheme" data-opts="dark:themeDark,light:themeLight,auto:themeAuto,art:themeArt"></div></div>
+        <div class="row wrap"><span class="l" id="l-color" data-t="accent"></span><div class="dots" role="radiogroup" aria-labelledby="l-color" id="colors"></div></div>
+        <div class="row"><label class="l fix" for="widgetOpacity" data-t="opacity"></label><input class="range" type="range" id="widgetOpacity" min="50" max="100"><span class="val" id="widgetOpacityV"></span></div>
+        <div class="row"><label class="l fix" for="widgetScale" data-t="scale"></label><input class="range" type="range" id="widgetScale" min="80" max="130" step="5"><span class="val" id="widgetScaleV"></span></div>
+        <div class="row"><label class="l" for="widgetDimIdle" data-t="widgetDimIdle"></label><input class="sw" type="checkbox" role="switch" id="widgetDimIdle"></div>
+        <div class="row sub" id="dimRow"><label class="l fix" for="widgetDimLevel" data-t="widgetDimLevel"></label><input class="range" type="range" id="widgetDimLevel" min="40" max="90" step="5"><span class="val" id="widgetDimLevelV"></span></div>
+      </section>
+      <section class="group">
+        <h2 data-t="secButtons"></h2>
+        <div class="row"><label class="l" for="widgetShowVolume" data-t="widgetShowVolume"></label><input class="sw" type="checkbox" role="switch" id="widgetShowVolume"></div>
+        <div class="row"><label class="l" for="widgetShowExtra" data-t="widgetShowExtra"></label><input class="sw" type="checkbox" role="switch" id="widgetShowExtra"></div>
+      </section>
+    </div>
+    <div>
+      <section class="group">
+        <h2 data-t="secWhen"></h2>
+        <div class="row"><label class="l" for="widgetOnTray" data-t="widgetOnTray"></label><input class="sw" type="checkbox" role="switch" id="widgetOnTray"></div>
+        <div class="row"><label class="l" for="widgetOnMinimize" data-t="widgetOnMinimize"></label><input class="sw" type="checkbox" role="switch" id="widgetOnMinimize"></div>
+        <div class="row"><label class="l" for="widgetHideIdle" data-t="widgetHideIdle"></label><input class="sw" type="checkbox" role="switch" id="widgetHideIdle"></div>
+        <div class="row"><label class="l" for="widgetHideFullscreen" data-t="widgetHideFullscreen"></label><input class="sw" type="checkbox" role="switch" id="widgetHideFullscreen"></div>
+      </section>
+      <section class="group">
+        <h2 data-t="secPlace"></h2>
+        <div class="row"><span class="l" id="l-corner" data-t="corner"></span><div class="corners" role="radiogroup" aria-labelledby="l-corner"><input type="radio" name="corner" value="tl"><input type="radio" name="corner" value="tr"><input type="radio" name="corner" value="bl"><input type="radio" name="corner" value="br"></div></div>
+        <div class="row"><label class="l" for="widgetOnTop" data-t="widgetOnTop"></label><input class="sw" type="checkbox" role="switch" id="widgetOnTop"></div>
+        <div class="row"><label class="l" for="widgetSnap" data-t="widgetSnap"></label><input class="sw" type="checkbox" role="switch" id="widgetSnap"></div>
+        <div class="row"><label class="l" for="widgetLock" data-t="widgetLock"></label><input class="sw" type="checkbox" role="switch" id="widgetLock"></div>
+      </section>
+    </div>
+  </div>
+</main>
 
-<h2 data-t="secLook"></h2>
-<div class="card">
-  <div class="row"><label class="l" data-t="widgetSize"></label>
-    <div class="seg" data-key="widgetSize" data-opts="normal:sizeNormal,compact:sizeCompact"></div></div>
-  <div class="row"><label class="l" data-t="theme"></label>
-    <div class="seg" data-key="widgetTheme" data-opts="dark:themeDark,light:themeLight,auto:themeAuto,art:themeArt"></div></div>
-  <div class="row"><label class="l" data-t="accent"></label>
-    <div class="swatches" id="swatches"></div></div>
-  <div class="row"><label class="l" for="widgetOpacity" data-t="opacity"></label>
-    <input type="range" id="widgetOpacity" min="50" max="100" step="1"><span class="val" id="widgetOpacityV"></span></div>
-  <div class="row"><label class="l" for="widgetScale" data-t="scale"></label>
-    <input type="range" id="widgetScale" min="80" max="130" step="5"><span class="val" id="widgetScaleV"></span></div>
-  <div class="row"><label class="l" for="widgetDimIdle" data-t="widgetDimIdle"></label>
-    <span class="sw"><input type="checkbox" id="widgetDimIdle"><i></i></span></div>
-  <div class="row sub" data-dep="widgetDimIdle"><label class="l" for="widgetDimLevel" data-t="widgetDimLevel"></label>
-    <input type="range" id="widgetDimLevel" min="40" max="90" step="5"><span class="val" id="widgetDimLevelV"></span></div>
-</div>
-<div class="actions">
-  <button class="btn pri" id="preview" data-t="preview"></button>
-  <button class="btn" id="resetPos" data-t="resetWidgetPos"></button>
-</div>
+<main class="page" id="page-keys" role="tabpanel" aria-labelledby="tab-keys" hidden>
+  <div class="stage board" aria-hidden="true"><div class="kb" id="kb"></div></div>
+  <div class="cols" style="display:block">
+    <div class="row two"><div class="l"><label for="hotkeysEnabled" data-t="hotkeysEnabled"></label><p class="h" id="h-keys" data-t="hotkeysHint"></p></div><input class="sw" type="checkbox" role="switch" id="hotkeysEnabled" aria-describedby="h-keys"></div>
+  </div>
+  <div class="cols keys" id="hkRows"></div>
+</main>
 
-<h2 data-t="secHotkeys" data-feature="hotkeys"></h2>
-<div class="card" data-feature="hotkeys">
-  <div class="row"><label class="l" for="hotkeysEnabled"><span data-t="hotkeysEnabled"></span><span class="hint" data-t="hotkeysHint"></span></label>
-    <span class="sw"><input type="checkbox" id="hotkeysEnabled"><i></i></span></div>
-  <div id="hkRows"></div>
-</div>
-<div class="actions" data-feature="hotkeys">
-  <button class="btn" id="resetHotkeys" data-t="hkReset"></button>
-</div>
-
-<h2 data-t="secUpdates"></h2>
-<div class="card">
-  <div class="row"><label class="l" for="checkUpdates"><span data-t="checkUpdates"></span><span class="hint" data-t="checkUpdatesHint"></span></label>
-    <span class="sw"><input type="checkbox" id="checkUpdates"><i></i></span></div>
-  <div class="row"><label class="l" id="updStatus" aria-live="polite"></label>
-    <button class="btn" id="updBtn"></button></div>
-  <div class="row"><label class="l"><span data-t="clearData"></span><span class="hint" data-t="clearDataHint"></span></label>
-    <button class="btn" id="clearData" data-t="clearData"></button></div>
-</div>
-<div class="actions">
-  <button class="btn" id="openLog" data-t="openLog"></button>
-</div>
-
-<p class="foot"><span data-t="about"></span> · <a href="#" id="repo">GitHub</a> · v<span id="ver"></span></p>
+<div class="fail" id="fail" role="alert" hidden><p>Не удалось загрузить настройки. Закройте это окно и откройте ещё раз.<br>Couldn’t load the settings. Close this window and open it again.</p><button class="btn" id="again">Повторить / Retry</button></div>
 
 <script src="bridge.js"></script>
 <script>
-  const COLORS = ['#ff5500', '#ff2d55', '#af52de', '#5e5ce6', '#0a84ff', '#30b0c7', '#34c759', '#ffcc00'];
-  let S = {}, T = {};
   const $ = (id) => document.getElementById(id);
+  const all = (sel, root = document) => [...root.querySelectorAll(sel)];
+  const el = (tag, cls = '', text = '') => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  let P = null, S = {}, T = {}, track = null;
 
+  const COLORS = ['#ff5500', '#ff2d55', '#af52de', '#5e5ce6', '#0a84ff', '#30b0c7', '#34c759', '#ffcc00'];
+  const RANGES = ['widgetOpacity', 'widgetScale', 'widgetDimLevel'];
+  const percent = (v) => new Intl.NumberFormat(P.lang, { style: 'percent' }).format(v / 100);
+  const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`; };
+  const save = (key, value) => { S[key] = value; return cfg.set(key, value); };
+
+  // Пока ничего не играет, в предпросмотре — придуманный трек со своей обложкой
+  const COVER = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="#241a3a"/><circle cx="100" cy="190" r="150" fill="#54224d"/><circle cx="100" cy="190" r="116" fill="#a2324b"/><circle cx="100" cy="190" r="82" fill="#ea5b2d"/><circle cx="100" cy="190" r="48" fill="#ffb45c"/><path d="M0 158h200v42H0z" fill="#17122a"/></svg>');
+  const sample = () => ({ title: T.sampleTitle, artist: T.sampleArtist, art: COVER, playing: false, pos: 84, dur: 232, volume: 70, liked: true, hasLike: true, hasExtra: true, shuffle: true, repeat: 'none' });
+  const shown = () => (track && track.title ? track : sample());
+
+  // ---------- Вкладки: какая открыта, видно в адресе (#widget) ----------
+  const TABS = ['main', 'widget', 'keys'];
+  const current = () => (TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'main');
+  function openTab() {
+    const tab = current();
+    stopRecording();
+    for (const t of TABS) {
+      $('page-' + t).hidden = t !== tab; // не просто «widget»: браузер сам прокручивал бы к элементу с таким id
+      $('tab-' + t).setAttribute('aria-selected', t === tab);
+      $('tab-' + t).tabIndex = t === tab ? 0 : -1;
+    }
+    all('[data-tab]').forEach((b) => { b.hidden = b.dataset.tab !== tab; });
+    scrollTo(0, 0);
+    if (tab === 'widget') { drawWall(); placePlayer(); }
+  }
+  for (const t of TABS) {
+    $('tab-' + t).onclick = () => { location.hash = t; };
+    $('tab-' + t).onkeydown = (e) => {
+      const i = TABS.indexOf(t), to = { ArrowRight: i + 1, ArrowLeft: i + 2, Home: 0, End: 2 }[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      location.hash = TABS[to % 3];
+      $('tab-' + TABS[to % 3]).focus();
+    };
+  }
+  addEventListener('hashchange', openTab);
+
+  // ---------- Элементы управления: создаются один раз, дальше меняется только их состояние ----------
+  all('.sw').forEach((sw) => { sw.onchange = () => { save(sw.id, sw.checked); if (sw.id === 'widgetDimIdle') showDim(); }; });
+  all('.seg').forEach((seg) => {
+    for (const opt of seg.dataset.opts.split(',')) {
+      const [value, name] = opt.split(':');
+      const label = el('label'), input = el('input'), text = el('span');
+      Object.assign(input, { type: 'radio', name: seg.dataset.key, value });
+      input.onchange = () => save(seg.dataset.key, value);
+      if (name[0] === '=') text.textContent = name.slice(1); else text.dataset.t = name;
+      label.append(input, text);
+      seg.append(label);
+    }
+  });
+  for (const id of RANGES) {
+    const paint = () => { const r = $(id); r.style.setProperty('--p', (r.value - r.min) / (r.max - r.min)); r.setAttribute('aria-valuetext', percent(r.value)); $(id + 'V').textContent = percent(r.value); };
+    $(id).paint = paint;
+    $(id).oninput = () => { paint(); if (id !== 'widgetScale') save(id, +$(id).value); if (id === 'widgetDimLevel') showDim(); };
+    $(id).onchange = () => save(id, +$(id).value); // масштаб меняет размер окна плеера — только когда ползунок отпустили
+  }
+  COLORS.forEach((c) => {
+    const dot = Object.assign(el('input', 'dot'), { type: 'radio', name: 'widgetAccent', value: c });
+    dot.style.setProperty('--c', c);
+    dot.onchange = () => save('widgetAccent', c);
+    $('colors').append(dot);
+  });
+  const own = el('label', 'dot own'), ownColor = Object.assign(el('input'), { type: 'color' });
+  own.innerHTML = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2v8M2 6h8"/></svg>';
+  own.append(ownColor);
+  ownColor.onchange = () => save('widgetAccent', ownColor.value);
+  $('colors').append(own);
+  all('.mark').forEach((m) => { m.onclick = () => cfg.action('corner:' + m.dataset.corner); });
+  all('.corners input').forEach((r) => { r.onchange = () => cfg.action('corner:' + r.value); });
+
+  $('showWidget').onclick = () => cfg.action(P.widget.visible ? 'hideWidget' : 'previewWidget');
+  $('resetHotkeys').onclick = () => cfg.action('resetHotkeys');
+  $('openLog').onclick = () => cfg.action('openLog');
+  $('repo').onclick = () => cfg.action('openRepo');
+
+  // ---------- Данные из программы ----------
   function render(p) {
-    S = p.settings; T = p.strings;
-    const unsupported = p.unsupported || [];
-    document.querySelectorAll('[data-feature]').forEach((el) => { el.hidden = unsupported.includes(el.dataset.feature); });
+    P = p; S = { ...p.settings }; T = p.strings; track = p.state || null;
     document.documentElement.lang = p.lang;
     document.title = T.settingsTitle;
-    document.querySelectorAll('[data-t]').forEach((el) => { el.textContent = T[el.dataset.t] || el.dataset.t; });
-    document.querySelectorAll('.sw input').forEach((el) => { el.checked = !!S[el.id]; });
-    document.querySelectorAll('.seg').forEach((seg) => {
-      seg.innerHTML = '';
-      for (const pair of seg.dataset.opts.split(',')) {
-        const [v, label] = pair.split(':');
-        if (seg.dataset.key === 'widgetTheme' && v === 'art' && unsupported.includes('artTheme')) continue;
-        const b = document.createElement('button');
-        b.textContent = T[label] || label;
-        b.className = S[seg.dataset.key] === v ? 'on' : '';
-        b.onclick = () => cfg.set(seg.dataset.key, v);
-        seg.appendChild(b);
-      }
+    all('[data-t]').forEach((e) => { e.textContent = T[e.dataset.t] || e.dataset.t; });
+    all('.sw').forEach((sw) => { sw.checked = !!S[sw.id]; });
+    all('[data-dep]').forEach((sw) => { sw.disabled = !S[sw.dataset.dep]; sw.closest('.row').classList.toggle('na', sw.disabled); });
+    all('.seg').forEach((seg) => all('input', seg).forEach((i) => { i.checked = S[seg.dataset.key] === i.value; }));
+    for (const id of RANGES) if (!$(id).matches(':active')) { $(id).value = S[id]; $(id).paint(); }
+    $('dimRow').hidden = !S.widgetDimIdle;
+
+    const names = T.colorNames.split(','), accent = String(S.widgetAccent).toLowerCase(), custom = !COLORS.includes(accent);
+    all('input[type=radio]', $('colors')).forEach((d, i) => { d.checked = d.value === accent; d.title = names[i]; d.setAttribute('aria-label', names[i]); });
+    own.classList.toggle('on', custom);
+    if (custom) own.style.setProperty('--c', accent); else own.style.removeProperty('--c');
+    own.title = T.colorOwn; ownColor.setAttribute('aria-label', T.colorOwn);
+    ownColor.value = accent;
+
+    const corner = p.widget.corner;
+    all('.corners input').forEach((r) => { r.checked = r.value === corner; r.title = T['corner_' + r.value]; r.setAttribute('aria-label', r.title); });
+    all('.mark').forEach((m) => { m.hidden = m.dataset.corner === corner; m.title = T['corner_' + m.dataset.corner]; m.setAttribute('aria-label', m.title); });
+    $('player').title = T.tabWidget;
+    $('showWidget').textContent = p.widget.visible ? T.widgetOff : T.widgetShow;
+
+    renderPlayer();
+    renderDiscord();
+    renderUpdate(p.update || {});
+    renderSignOut();
+    renderKeys();
+  }
+
+  // ---------- Сцена с мини-плеером: тот же widget.html, что и на рабочем столе ----------
+  let dimT = 0, dimOn = false, wall = null;
+  const preview = () => { const w = $('player').contentWindow; return w && w.preview && w.preview.config && w.preview.state ? w.preview : null; };
+  // приглушённым предпросмотр становится, только пока это настраивают: иначе не разглядеть остального
+  function showDim() { dimOn = true; clearTimeout(dimT); dimT = setTimeout(() => { dimOn = false; renderPlayer(); }, 1600); }
+  function renderPlayer() {
+    const v = preview();
+    if (!P || !v) return;
+    v.config({ ...P.widget.config, dim: dimOn ? P.widget.config.dim : 0 });
+    v.state(shown());
+    placePlayer();
+  }
+  function placePlayer() {
+    if (!P || $('page-widget').hidden) return;
+    const c = P.widget.config, k = (c.scale || 100) / 100, desk = $('desk').getBoundingClientRect();
+    const w = Math.round((c.size === 'compact' ? 320 : 384) * k), h = Math.round((c.size === 'compact' ? 72 : 116) * k);
+    const fit = Math.min(1, (desk.width - 32) / w), edge = 16; // у плеера своё поле в 4 точки
+    const side = P.widget.corner || '';
+    const x = side[1] === 'l' ? edge : side[1] === 'r' ? desk.width - w * fit - edge : (desk.width - w * fit) / 2;
+    const y = side[0] === 't' ? edge : side[0] === 'b' ? desk.height - h * fit - edge : (desk.height - h * fit) / 2;
+    const f = $('player');
+    f.width = w; f.height = h;
+    f.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) scale(${fit})`;
+    requestAnimationFrame(() => $('desk').classList.add('live')); // первое место — сразу, следующие — плавно
+  }
+  function drawWall() {
+    const c = $('wall'), r = $('desk').getBoundingClientRect(), k = devicePixelRatio;
+    if (!r.width) return;
+    c.width = Math.round(r.width * k); c.height = Math.round(r.height * k);
+    const g = c.getContext('2d');
+    if (P && P.desktopColor) { g.fillStyle = P.desktopColor; g.fillRect(0, 0, c.width, c.height); }
+    if (!wall) return;
+    const z = Math.max(c.width / wall.width, c.height / wall.height), w = wall.width * z, h = wall.height * z;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(wall, (c.width - w) / 2, (c.height - h) / 2, w, h);
+  }
+  async function loadWall() {
+    try {
+      const data = await cfg.wallpaper();
+      if (data && data.byteLength) wall = await createImageBitmap(new Blob([data]), { resizeWidth: 1920, resizeQuality: 'high' });
+    } catch { wall = null; } // такую картинку не открыть — останется цвет рабочего стола
+    drawWall();
+  }
+  $('player').onload = renderPlayer;
+  let sizeT = 0;
+  addEventListener('resize', () => { $('desk').classList.remove('live'); clearTimeout(sizeT); sizeT = setTimeout(() => { drawWall(); placePlayer(); }, 50); placePlayer(); });
+
+  // ---------- Discord ----------
+  function renderDiscord() {
+    const s = shown(), live = !!(track && track.title && track.playing);
+    const cap = !S.discord ? 'dcListening' : !P.discord ? 'dcWait' : !live ? 'dcIdle' : 'dcListening';
+    if ($('dcCap').textContent !== T[cap]) $('dcCap').textContent = T[cap];
+    $('dc').classList.toggle('wait', !S.discord || !P.discord || !live);
+    const art = s.art || COVER;
+    if ($('dcArt').getAttribute('src') !== art) $('dcArt').src = art;
+    $('dcTitle').textContent = s.title; $('dcArtist').textContent = s.artist || '';
+    $('dcPos').textContent = fmt(s.pos); $('dcDur').textContent = s.dur ? fmt(s.dur) : '';
+    $('dcBar').style.setProperty('--p', s.dur ? Math.min(s.pos / s.dur, 1) : 0);
+  }
+  $('dcArt').onerror = () => { if ($('dcArt').getAttribute('src') !== COVER) $('dcArt').src = COVER; };
+
+  // ---------- Обновления ----------
+  function renderUpdate(u) {
+    const st = u.status || 'idle', v = u.version, put = (s) => (s || '').replace('{cur}', P.version).replace('{v}', v || '');
+    const key = st === 'error' ? 'updError_' + (u.error || 'network') : 'upd_' + st;
+    const text = put(T[key]), hint = put(T[key + 'H']);
+    if ($('updStatus').textContent !== text) $('updStatus').textContent = text;
+    if ($('updHint').textContent !== hint) $('updHint').textContent = hint;
+    $('updHint').hidden = !hint;
+    $('updBar').hidden = st !== 'downloading';
+    $('updBar').style.setProperty('--p', (u.progress || 0) / 100);
+    const install = !!v && (st === 'available' || st === 'error'), busy = ['checking', 'downloading', 'installing'].includes(st);
+    const b = $('updBtn');
+    b.textContent = install ? (u.installed ? T.updInstall : T.updDownload) : T.updCheck;
+    b.classList.toggle('pri', install);
+    b.hidden = st === 'downloading' || st === 'installing';
+    b.setAttribute('aria-disabled', busy);
+    b.onclick = () => { if (!busy) cfg.action(install ? 'installUpdate' : 'checkUpdates'); };
+  }
+
+  // ---------- Выход из аккаунта: переспрашиваем тут же, без отдельного окна ----------
+  let asking = false;
+  function renderSignOut() {
+    $('outTitle').textContent = asking ? T.outAsk : T.outTitle;
+    $('outHint').textContent = asking ? T.outAskHint : T.outHint;
+    $('outYes').textContent = T.outYes;
+    $('outYes').classList.toggle('pri', asking);
+    $('outNo').hidden = !asking;
+  }
+  function ask(on) { asking = on; renderSignOut(); $(on ? 'outNo' : 'outYes').focus(); }
+  $('outYes').onclick = () => { if (asking) cfg.action('clearData'); ask(!asking); };
+  $('outNo').onclick = () => ask(false);
+
+  // ---------- Клавиши ----------
+  const HK = [['playPause', 'next', 'prev', 'like'], ['volUp', 'volDown', 'mute', 'widget']];
+  const ICON = {
+    playPause: 'M3 2h4v12H3zM9 2h4v12H9z', next: 'M11 2h2v12h-2zM2 2v12l8-6z', prev: 'M3 2h2v12H3zM14 2v12L6 8z',
+    like: 'M8 14.3 6.9 13.3C3 9.8.5 7.5.5 4.7.5 2.4 2.3.7 4.5.7c1.3 0 2.5.6 3.5 1.6C9 1.3 10.2.7 11.5.7c2.2 0 4 1.7 4 4 0 2.8-2.5 5.1-6.4 8.6z',
+    volUp: 'M7.1 1.9C7.5 1.5 8 1.8 8 2.2v11.6c0 .4-.5.7-.9.4L4 11H1.5a.5.5 0 0 1-.5-.5v-5c0-.3.2-.5.5-.5H4zM11 5h1.4v2.3h2.3v1.4h-2.3V11H11V8.7H8.9V7.3H11z',
+    volDown: 'M7.1 1.9C7.5 1.5 8 1.8 8 2.2v11.6c0 .4-.5.7-.9.4L4 11H1.5a.5.5 0 0 1-.5-.5v-5c0-.3.2-.5.5-.5H4zM9.3 7.3h5.4v1.4H9.3z',
+    mute: 'M7.1 1.9C7.5 1.5 8 1.8 8 2.2v11.6c0 .4-.5.7-.9.4L4 11H1.5a.5.5 0 0 1-.5-.5v-5c0-.3.2-.5.5-.5H4zM10.3 5.3l1.7 1.6 1.7-1.6 1 1L13 8l1.7 1.7-1 1L12 9l-1.7 1.7-1-1L11 8 9.3 6.3z',
+    widget: 'M2 3h12v4h-1.5V4.5h-9v7H7V13H2zM8.5 8.5H14V13H8.5z',
+  };
+  const MODS = ['Ctrl', 'Shift', 'Alt'];
+  const SHOW = { Up: '↑', Down: '↓', Left: '←', Right: '→', PageUp: 'PgUp', PageDown: 'PgDn', Insert: 'Ins', Delete: 'Del' };
+  const split = (combo) => { const parts = combo ? combo.replace(/CommandOrControl|Control/g, 'Ctrl').split('+') : [], key = parts.pop(); return { mods: MODS.filter((m) => parts.includes(m)), key }; };
+  const same = (a, b) => { a = split(a); b = split(b); return !!a.key && a.key.toLowerCase() === (b.key || '').toLowerCase() && a.mods.join() === b.mods.join(); };
+
+  // Нарисованная клавиатура: [клавиша, ширина, подпись]; без клавиши — промежуток
+  const keysOf = (s) => s.split('').map((k) => [k, 1]);
+  const BOARD = [
+    [['Esc', 1], [, .58], ...['F1', 'F2', 'F3', 'F4'].map((k) => [k, 1]), [, .29], ...['F5', 'F6', 'F7', 'F8'].map((k) => [k, 1]), [, .29], ...['F9', 'F10', 'F11', 'F12'].map((k) => [k, 1])],
+    [...keysOf('`1234567890-='), ['Backspace', 2.16]],
+    [['Tab', 1.5], ...keysOf('QWERTYUIOP[]'), ['\\', 1.66]],
+    [['Caps', 1.75], ...keysOf("ASDFGHJKL;'"), ['Enter', 2.41]],
+    [['Shift', 2.25], ...keysOf('ZXCVBNM,./'), ['', 2.91, 'Shift'], [, .32], [, 1], ['Up', 1]],
+    [['Ctrl', 1.25], ['', 1.25, 'Win'], ['Alt', 1.25], ['Space', 6.25, ''], ['', 1.25, 'Alt'], ['', 1.25, 'Fn'], ['', 1.25, 'Menu'], ['', 1.41, 'Ctrl'], [, .32], ['Left', 1], ['Down', 1], ['Right', 1]],
+  ];
+  for (const line of BOARD) {
+    const row = el('div');
+    for (const [key, units, label] of line) {
+      const k = el('span', key === undefined ? '' : 'k', key === undefined ? '' : label ?? SHOW[key] ?? key);
+      k.style.width = Math.round(units * 41 - 4) + 'px';
+      if (key !== undefined) { k.dataset.k = key; k.dataset.name = k.textContent; }
+      row.append(k);
+    }
+    $('kb').append(row);
+  }
+
+  const failed = (act) => S.hotkeysEnabled && (P.hotkeyFailed || []).includes(act);
+  let recording = null, held = [], message = '', focused = null;
+
+  function paintBoard() {
+    const combos = HK.flat().map((act) => ({ act, ...split((S.hotkeys || {})[act]) })).filter((c) => c.key);
+    const only = recording ? [{ act: recording, mods: held, key: null }] : focused ? combos.filter((c) => c.act === focused) : [];
+    $('kb').firstElementChild.hidden = !combos.some((c) => /^(F\d+|Esc)$/.test(c.key));
+    $('kb').classList.toggle('off', !S.hotkeysEnabled);
+    all('.k[data-k]', $('kb')).forEach((k) => {
+      const main = (c) => c.key && c.key.toLowerCase() === k.dataset.k.toLowerCase();
+      const c = only.find(main) || combos.find(main);
+      const mod = (only.length ? only : combos).some((x) => x.mods.includes(k.dataset.k));
+      k.className = 'k' + (c ? (failed(c.act) ? ' busy' : ' act') : mod ? ' mod' : '') + (only.length && !mod && !only.some(main) ? ' quiet' : '');
+      if (c) k.innerHTML = `<svg viewBox="0 0 16 16"><path d="${ICON[c.act]}"/></svg>`;
+      else k.textContent = k.dataset.name;
     });
-    for (const id of ['widgetOpacity', 'widgetScale', 'widgetDimLevel']) { $(id).value = S[id]; $(id + 'V').textContent = S[id] + '%'; }
-    renderHotkeys(p.hotkeyFailed || []);
-    const sw = $('swatches'); sw.innerHTML = '';
-    const custom = !COLORS.includes(S.widgetAccent);
-    for (const c of COLORS) {
-      const b = document.createElement('button');
-      b.style.background = c; b.title = c; b.className = S.widgetAccent === c ? 'on' : '';
-      b.onclick = () => cfg.set('widgetAccent', c);
-      sw.appendChild(b);
+  }
+
+  const rows = {};
+  for (const side of HK) {
+    const col = el('div');
+    for (const act of side) {
+      const row = el('div', 'row'), l = el('div', 'l'), name = el('div'), msg = el('div', 'msg'), b = el('button', 'hk');
+      msg.setAttribute('role', 'status');
+      l.append(name, msg); row.append(l, b); col.append(row);
+      b.onclick = () => (recording === act ? stopRecording() : startRecording(act));
+      row.onmouseenter = b.onfocus = () => { focused = act; paintBoard(); };
+      row.onmouseleave = b.onblur = () => { focused = null; paintBoard(); };
+      rows[act] = { row, name, msg, b };
     }
-    const ci = document.createElement('input'); ci.type = 'color'; ci.value = S.widgetAccent;
-    if (custom) ci.style.outline = '2px solid var(--fg)';
-    ci.onchange = () => cfg.set('widgetAccent', ci.value);
-    sw.appendChild(ci);
-    document.documentElement.style.setProperty('--acc', S.widgetAccent);
-    document.querySelectorAll('[data-dep]').forEach((r) => r.classList.toggle('disabled', !S[r.dataset.dep]));
-    $('ver').textContent = p.version;
-    renderUpdate(p.update || {}, p.version);
+    $('hkRows').append(col);
   }
+  const caps = (parts) => parts.map((k) => el('kbd', '', SHOW[k] || k.replace(/^num(\d)$/, 'Num $1')));
 
-  function renderUpdate(u, cur) {
-    const st = u.status || 'idle', b = $('updBtn');
-    const msg = { idle: T.updIdle, checking: T.updChecking, latest: T.updLatest, available: T.updAvailable,
-      downloading: T.updDownloading, error: T.updError }[st] || '';
-    $('updStatus').textContent = msg.replace('{cur}', cur).replace('{v}', u.version || '');
-    const avail = !!u.version && (st === 'available' || st === 'error');
-    b.textContent = avail ? (u.installed ? T.updInstall : T.updDownload) : T.updCheck;
-    b.className = avail ? 'btn pri' : 'btn';
-    b.disabled = st === 'checking' || st === 'downloading';
-    b.onclick = () => cfg.action(avail ? 'installUpdate' : 'checkUpdates');
-  }
-
-  document.querySelectorAll('.sw input').forEach((el) => { el.onchange = () => cfg.set(el.id, el.checked); });
-  for (const id of ['widgetOpacity', 'widgetScale', 'widgetDimLevel']) {
-    $(id).oninput = () => { $(id + 'V').textContent = $(id).value + '%'; if (id !== 'widgetScale') cfg.set(id, +$(id).value); };
-    $(id).onchange = () => cfg.set(id, +$(id).value);
-  }
-
-  // ---- Горячие клавиши: запись сочетания ----
-  const HK = ['playPause', 'next', 'prev', 'volUp', 'volDown', 'mute'];
-  const KEYNAME = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', ' ': 'Space', Escape: 'Esc',
-    Enter: 'Enter', Tab: 'Tab', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', Insert: 'Insert', Delete: 'Delete' };
-  const SHOW = { CommandOrControl: 'Ctrl', Control: 'Ctrl', Up: '↑', Down: '↓', Left: '←', Right: '→' };
-  let recording = null;
-  const kbd = (accel) => accel.split('+').map((k) => `<kbd>${SHOW[k] || k}</kbd>`).join('');
-  function renderHotkeys(failed) {
-    const box = $('hkRows'), keys = S.hotkeys || {};
-    box.innerHTML = '';
-    for (const a of HK) {
-      const row = document.createElement('div');
-      row.className = 'row' + (S.hotkeysEnabled ? '' : ' disabled');
-      const label = document.createElement('label'); label.className = 'l';
-      label.textContent = T['hk_' + a] || a;
-      if (S.hotkeysEnabled && failed.includes(a) && keys[a]) {
-        const w = document.createElement('span'); w.className = 'hk-warn'; w.textContent = T.hkBusy; label.appendChild(w);
-      }
-      const b = document.createElement('button');
-      b.className = 'hk' + (recording === a ? ' rec' : '');
-      b.innerHTML = recording === a ? (T.hkPress || '') : (keys[a] ? kbd(keys[a]) : `<span class="none">${T.hkNone || ''}</span>`);
-      b.onclick = () => startRecording(a);
-      row.append(label, b);
-      box.appendChild(row);
+  function renderKeys() {
+    const keys = S.hotkeys || {};
+    for (const [act, r] of Object.entries(rows)) {
+      const rec = recording === act, { mods, key } = split(keys[act]);
+      r.name.textContent = T['hk_' + act];
+      const text = rec ? message : failed(act) && key ? T.hkBusy : '';
+      if (r.msg.textContent !== text) r.msg.textContent = text;
+      r.row.classList.toggle('na', !S.hotkeysEnabled);
+      r.b.disabled = !S.hotkeysEnabled;
+      r.b.classList.toggle('rec', rec);
+      if (rec) r.b.replaceChildren(...(held.length ? caps(held) : [el('span', 'none', T.hkPress)]));
+      else if (key) r.b.replaceChildren(...caps([...mods, key]));
+      else r.b.replaceChildren(el('span', 'none', T.hkNone));
+      r.b.setAttribute('aria-label', `${T['hk_' + act]}: ${rec ? T.hkPress : key ? [...mods, key].join(' ') : T.hkNone}`);
     }
+    const def = P.hotkeysDefault || {};
+    $('resetHotkeys').disabled = Object.keys(def).every((a) => keys[a] === def[a]);
+    paintBoard();
   }
-  function startRecording(a) {
-    recording = a;
+  function startRecording(act) {
+    recording = act; held = []; message = '';
     cfg.action('hotkeysPause'); // иначе нажатое сочетание сработает как команда
-    renderHotkeys([]);
+    renderKeys();
   }
-  function stopRecording(accel) {
-    const a = recording;
-    recording = null;
-    if (accel !== undefined) cfg.set('hotkeys', { ...S.hotkeys, [a]: accel });
-    cfg.action('hotkeysResume');
-    renderHotkeys([]);
-  }
-  window.addEventListener('keydown', (e) => {
+  async function stopRecording(combo) {
     if (!recording) return;
+    const act = recording;
+    recording = null; held = []; message = '';
+    if (combo !== undefined) save('hotkeys', { ...S.hotkeys, [act]: combo });
+    renderKeys();
+    cfg.action('hotkeysResume');
+  }
+  const refuse = (text) => { message = text; renderKeys(); };
+
+  const NAMED = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', ' ': 'Space', Enter: 'Enter', Tab: 'Tab', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', Insert: 'Insert', Delete: 'Delete' };
+  // keyCode, а не code: Windows узнаёт клавишу по букве на ней, а на французской клавиатуре A стоит на месте Q
+  function keyName(e) {
+    const c = e.keyCode;
+    if ((c >= 65 && c <= 90) || (c >= 48 && c <= 57)) return String.fromCharCode(c);
+    if (c >= 96 && c <= 105) return 'num' + (c - 96);
+    if (c >= 112 && c <= 135) return 'F' + (c - 111);
+    return NAMED[e.key];
+  }
+  function record(e) {
+    const plain = !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
+    if (plain && e.key === 'Tab') return stopRecording(); // дальше по странице
     e.preventDefault();
-    if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey) return stopRecording();
-    if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.altKey && !e.shiftKey) return stopRecording('');
-    if (['Control', 'Alt', 'Shift', 'Meta', 'AltGraph'].includes(e.key)) return; // ждём основную клавишу
-    let key = KEYNAME[e.key];
-    if (!key) {
-      if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);           // буква по физической клавише, не по раскладке
-      else if (/^Digit\d$/.test(e.code)) key = e.code.slice(5);
-      else if (/^F\d{1,2}$/.test(e.key)) key = e.key;
-      else if (/^Numpad\d$/.test(e.code)) key = 'num' + e.code.slice(6);
-      else return;
-    }
-    const mods = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter(Boolean);
-    if (!mods.length && !/^F\d{1,2}$/.test(key)) { // без модификатора сочетание перехватит обычный ввод
-      const b = document.querySelector('.hk.rec'); if (b) b.textContent = T.hkNeedMod || '';
-      return;
-    }
-    stopRecording([...mods, key].join('+'));
+    held = [e.ctrlKey && 'Ctrl', e.shiftKey && 'Shift', e.altKey && 'Alt'].filter(Boolean);
+    if (e.repeat) return;
+    if (plain && e.key === 'Escape') return stopRecording();
+    if (plain && (e.key === 'Backspace' || e.key === 'Delete')) return stopRecording('');
+    if (e.metaKey) return refuse(T.hkWin);
+    if (['Control', 'Alt', 'Shift', 'AltGraph'].includes(e.key)) return refuse(''); // ждём основную клавишу
+    const key = keyName(e);
+    if (!key) return refuse(T.hkOther);
+    const fn = /^F\d+$/.test(key);
+    if (!fn && !e.ctrlKey && !e.altKey) return refuse(T.hkNeedMod); // иначе клавиша перестанет печатать
+    if (!fn && e.ctrlKey && !e.altKey && !e.shiftKey && /^[A-Z]$/.test(key)) return refuse(T.hkCommon.replace('{k}', 'Ctrl+' + key));
+    if (e.getModifierState('AltGraph') && e.key.length === 1) return refuse(T.hkTypes.replace('{c}', e.key));
+    const combo = [...held, key].join('+');
+    const twin = HK.flat().find((a) => a !== recording && same((S.hotkeys || {})[a], combo));
+    if (twin) return refuse(T.hkTaken.replace('{a}', T['hk_' + twin]));
+    stopRecording(combo);
+  }
+  addEventListener('keydown', (e) => {
+    if (recording) return record(e);
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (asking) ask(false); else cfg.action('close');
   });
-  window.addEventListener('blur', () => { if (recording) stopRecording(); });
-  $('resetHotkeys').onclick = () => cfg.action('resetHotkeys');
-  $('preview').onclick = () => cfg.action('previewWidget');
-  $('resetPos').onclick = () => cfg.action('resetWidgetPos');
-  $('clearData').onclick = () => { if (confirm(T.clearDataConfirm)) cfg.action('clearData'); };
-  $('openLog').onclick = () => cfg.action('openLog');
-  $('repo').onclick = (e) => { e.preventDefault(); cfg.action('openRepo'); };
+  addEventListener('keyup', (e) => {
+    if (!recording) return;
+    held = [e.ctrlKey && 'Ctrl', e.shiftKey && 'Shift', e.altKey && 'Alt'].filter(Boolean);
+    renderKeys();
+  });
+  addEventListener('blur', () => stopRecording());
+  addEventListener('pointerdown', (e) => { if (recording && !rows[recording].b.contains(e.target)) stopRecording(); });
+
+  // ---------- Запуск ----------
   cfg.onChange(render);
-  cfg.get().then(render);
+  cfg.onState((s) => {
+    if (!P) return;
+    track = s;
+    const v = preview();
+    if (v) v.state(shown());
+    renderDiscord();
+  });
+  async function start() {
+    try {
+      const p = await cfg.get();
+      $('fail').hidden = true;
+      $('bar').hidden = false;
+      render(p);
+      openTab();
+      loadWall();
+    } catch (e) {
+      console.error(e);
+      $('fail').hidden = false;
+    }
+  }
+  $('again').onclick = start;
+  start();
 </script>
 </body>
 </html>

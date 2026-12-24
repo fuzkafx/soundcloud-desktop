@@ -10,18 +10,30 @@
   };
   const q = (s) => document.querySelector(s);
 
+  const PLAY = '.playControls__play, .playControl';
+  const isPlaying = () => !!q('.playControls__play.playing, .playControl.playing');
+
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  const label = (el) => (el ? (el.getAttribute('title') || el.textContent || '').trim() : '');
+
+  // Обложка: у нижней панели она мелкая, зато всегда от этого трека; крупная есть в Media Session, но сайт
+  // обновляет её позже названия — берём, только если она уже от того же трека.
+  function readArt(title) {
+    const m = navigator.mediaSession && navigator.mediaSession.metadata;
+    let art = m && m.artwork && m.artwork.length && (!title || m.title === title) ? m.artwork[0].src : '';
+    if (!art) {
+      const s = q('.playbackSoundBadge .sc-artwork span');
+      const mm = (s ? getComputedStyle(s).backgroundImage : '').match(/url\("?(.*?)"?\)/);
+      art = mm ? mm[1] : '';
+    }
+    return art.replace(/-(large|original|t\d+x\d+)\./, '-t200x200.');
+  }
 
   function readState() {
     const m = navigator.mediaSession && navigator.mediaSession.metadata;
     const t = q('.playbackSoundBadge__titleLink'), a = q('.playbackSoundBadge__lightLink');
-    let art = m && m.artwork && m.artwork.length ? m.artwork[m.artwork.length - 1].src : '';
-    if (!art) {
-      const s = q('.playbackSoundBadge .sc-artwork span');
-      const bg = s ? getComputedStyle(s).backgroundImage : '';
-      const mm = bg.match(/url\("?(.*?)"?\)/);
-      art = mm ? mm[1] : '';
-    }
+    const title = label(t) || (m && m.title) || '';
     const bar = q('.playbackTimeline__progressWrapper');
     const lk = q('.playbackSoundBadge__like');
     const vol = q('.volume__sliderWrapper');
@@ -29,11 +41,13 @@
     const sh = q('.shuffleControl'), rp = q('.repeatControl');
     const rpCls = rp ? rp.className : '';
     return {
-      title: (m && m.title) || (t && (t.getAttribute('title') || t.textContent.trim())) || '',
-      artist: (m && m.artist) || (a && (a.getAttribute('title') || a.textContent.trim())) || '',
+      // плеер на месте и понимает команды
+      ready: !!q(PLAY),
+      title,
+      artist: label(a) || (m && m.artist) || '',
       url: t ? t.href : '',
-      art: art.replace(/-t\d+x\d+\./, '-t200x200.'),
-      playing: !!q('.playControls__play.playing, .playControl.playing'),
+      art: readArt(title),
+      playing: isPlaying(),
       pos: +(bar && bar.getAttribute('aria-valuenow')) || 0,
       dur: +(bar && bar.getAttribute('aria-valuemax')) || 0,
       liked: !!(lk && lk.classList.contains('sc-button-selected')),
@@ -55,6 +69,7 @@
 
   function push(force) {
     const s = readState();
+    keepMute(s);
     const now = Date.now();
     // позиция меняется каждую секунду во время игры — тогда и шлём раз в секунду, на паузе только изменения
     const key = JSON.stringify(s);
@@ -63,6 +78,22 @@
     const diag = { beat: ++beat, uptime: now - startedAt, hidden: document.hidden, maxGap };
     maxGap = 0;
     invoke('player_event', { state: { ...s, pageTitle: document.title, diag } }).catch(() => {});
+  }
+
+  // Выключенный звук сайт после перезагрузки забывает, и музыка внезапно играет вслух: помним сами
+  const MUTED = 'scd-muted';
+  let muteRestored = false;
+  function keepMute(s) {
+    if (!s.ready || !q('.volume__button')) return;
+    try {
+      const saved = localStorage.getItem(MUTED) === '1';
+      if (!muteRestored) {
+        muteRestored = true;
+        if (saved && !s.muted) click('.volume__button');
+      } else if (saved !== s.muted) {
+        localStorage.setItem(MUTED, s.muted ? '1' : '0');
+      }
+    } catch { /* хранилище запрещено — обойдёмся */ }
   }
 
   let pushTimer = 0;
@@ -127,6 +158,26 @@
     }
   }
 
+  // «Громче» и «Тише»: ровно на деление от нынешней громкости
+  async function volumeBy(d) {
+    const n = Math.round((+d || 0) / 10);
+    if (!n) return;
+    if (volRunning) { volTarget = Math.min(Math.max(volTarget + n * 10, 0), 100); return; }
+    if (n > 0 && readState().muted) { click('.volume__button'); await sleep(40); }
+    volumeSteps(n);
+    after(60);
+  }
+
+  // Переход внутри сайта, как по обычной ссылке: музыка не прерывается
+  function go(href) {
+    const a = document.createElement('a');
+    a.href = href;
+    a.style.display = 'none';
+    (q('#content') || document.body).appendChild(a);
+    a.click();
+    setTimeout(() => a.remove(), 1000);
+  }
+
   function seek(frac) {
     const el = q('.playbackTimeline__progressWrapper');
     if (!el) return;
@@ -166,19 +217,22 @@
   window.__scd = {
     cmd(name, arg) {
       switch (name) {
-        case 'play': click('.playControls__play, .playControl'); after(150); checkLoginModal(); break;
+        case 'play': click(PLAY); after(150); checkLoginModal(); break;
+        case 'resume': if (!isPlaying()) { click(PLAY); checkLoginModal(); } after(150); break;
+        case 'pause': if (isPlaying()) click(PLAY); after(150); break;
         case 'next': click('.skipControl__next'); after(400); checkLoginModal(); break;
         case 'prev': click('.skipControl__previous'); after(400); checkLoginModal(); break;
         case 'shuffle': click('.shuffleControl'); after(150); break;
         case 'repeat': click('.repeatControl'); after(150); break;
         case 'mute': click('.volume__button'); after(150); break;
         case 'volume': setVolume(arg); break;
-        case 'volumeBy': setVolume((volRunning ? volTarget : readState().volume) + (+arg || 0)); break;
-        case 'seek': seek(arg); after(250); break;
+        case 'volumeBy': volumeBy(arg); break;
+        case 'seek': seek(arg); after(250); checkLoginModal(); break;
         case 'like':
           click('.playbackSoundBadge__like');
           checkLoginModal();
           break;
+        case 'go': go(arg); break;
         case 'sync': push(true); break;
       }
     },
@@ -187,7 +241,8 @@
   // Сочетания главного окна, которые WebView2 не обрабатывает сам
   window.addEventListener('keydown', (e) => {
     if (!e.ctrlKey || e.altKey) return;
-    if (e.key === ',') { e.preventDefault(); signal('settings'); }
-    else if (e.key.toLowerCase() === 'q' || e.code === 'KeyQ') { e.preventDefault(); signal('quit'); }
+    // по месту клавиши — для русской раскладки, где на этих клавишах «б» и «й»; на французской на месте Q стоит A
+    if (e.key === ',' || (e.code === 'Comma' && !/^[a-z]$/i.test(e.key))) { e.preventDefault(); signal('settings'); }
+    else if (e.key.toLowerCase() === 'q' || (e.code === 'KeyQ' && !/^[a-z]$/i.test(e.key))) { e.preventDefault(); signal('quit'); }
   }, true);
 })();

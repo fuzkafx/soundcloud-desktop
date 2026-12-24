@@ -21,6 +21,16 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # one version everywhere, or the app would offer to "update" to itself
+      - name: Check the version
+        shell: pwsh
+        run: |
+          $cargo = (Select-String -Path app/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $tauri = (Get-Content app/tauri.conf.json -Raw | ConvertFrom-Json).version
+          "Cargo.toml $cargo, tauri.conf.json $tauri, ref $env:GITHUB_REF"
+          if ($cargo -ne $tauri) { throw 'versions in app/Cargo.toml and app/tauri.conf.json differ' }
+          if ($env:GITHUB_REF -like 'refs/tags/*' -and $env:GITHUB_REF_NAME -ne "v$cargo") { throw "the tag must be v$cargo" }
+
       - uses: dtolnay/rust-toolchain@stable
 
       # Reuses compiled dependencies between runs: the first build takes ~10 min, later ones a few
@@ -51,7 +61,8 @@ jobs:
           }
           # установщик WebView2 от Microsoft вкладывается в наш: ставится, только если WebView2 нет в системе
           Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile installer\MicrosoftEdgeWebview2Setup.exe
-          if ((Get-AuthenticodeSignature installer\MicrosoftEdgeWebview2Setup.exe).SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw 'WebView2 bootstrapper is not signed by Microsoft' }
+          $sign = Get-AuthenticodeSignature installer\MicrosoftEdgeWebview2Setup.exe
+          if ($sign.Status -ne 'Valid' -or $sign.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "WebView2 bootstrapper signature: $($sign.Status)" }
           # NSIS понимает только обратные косые черты в путях
           $exe = Join-Path $PWD 'out\SoundCloud.exe'
           $setup = Join-Path $PWD "out\SoundCloud-Desktop-Setup-$ver.exe"
@@ -80,6 +91,14 @@ jobs:
           gh release download v1.0.11 -p 'SoundCloud-Desktop-Setup-1.0.11.exe' -D old
           ./tools/smoke/install-test.ps1 -Setup (Resolve-Path "out/SoundCloud-Desktop-Setup-$ver.exe") -Version $ver -OldSetup (Resolve-Path old/SoundCloud-Desktop-Setup-1.0.11.exe)
 
+      # settings pages as they look on the build machine
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: screenshots
+          path: shots
+          if-no-files-found: ignore
+
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/')
         shell: bash
@@ -89,5 +108,5 @@ jobs:
         run: |
           pre=""
           case "$TAG" in *-*) pre="--prerelease" ;; esac
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "SoundCloud Desktop ${TAG#v}" --generate-notes $pre
-          gh release upload "$TAG" out/SoundCloud-Desktop-Setup-*.exe out/SoundCloud.exe --clobber
+          # files go up together with the release: the app never sees a release without its installer
+          gh release create "$TAG" out/SoundCloud-Desktop-Setup-*.exe out/SoundCloud.exe --title "SoundCloud Desktop ${TAG#v}" --generate-notes $pre

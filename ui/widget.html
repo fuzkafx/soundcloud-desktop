@@ -8,7 +8,8 @@
   /* Палитра: графитовая шкала нейтральных, акцент — оранжевый SoundCloud (или выбранный в настройках).
      Цвет несут только обложка, кнопка Play, прогресс и шкала громкости. */
   :root {
-    --acc: #ff5500; --alpha: .96;
+    /* --acc-ink — тот же цвет для значков и полосок, подогнанный под фон; --on-acc — значок на кнопке Play (color.js) */
+    --acc: #ff5500; --acc-ink: #ff5500; --on-acc: #ffffff; --alpha: .96; --dim-level: .6;
     --bg-rgb: 25, 25, 27; --raised: #232325;
     --fg: #ededed; --dim: #a1a1a6; --muted: #85858b;
     --track: rgba(237,237,237,.14); --hover: rgba(237,237,237,.08); --border: rgba(237,237,237,.08);
@@ -19,6 +20,9 @@
     --fg: #171717; --dim: #525252; --muted: #737373;
     --track: rgba(23,23,23,.12); --hover: rgba(23,23,23,.06); --border: rgba(23,23,23,.08);
   }
+  /* сквозь прозрачную карточку видны чужие окна: приглушённый текст делаем ярче */
+  .thin { --dim: #d0d0d4; --muted: #b4b4ba; }
+  .light.thin { --dim: #333333; --muted: #474747; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { background: transparent; height: 100%; overflow: hidden; font: 13px/1.25 "Segoe UI Variable Text", "Segoe UI", sans-serif; color: var(--fg); user-select: none; }
   body { padding: 4px; }
@@ -30,7 +34,7 @@
     -webkit-app-region: drag; transition: background-color 300ms var(--ease), opacity 300ms var(--ease);
   }
   /* приглушение без курсора: полная яркость при наведении и пока идёт действие (громкость, перемотка) */
-  .dim .card { opacity: var(--dim, .6); }
+  .dim .card { opacity: var(--dim-level); }
   .dim .card:hover, .dim.awake .card { opacity: 1; }
   .locked .card { -webkit-app-region: no-drag; }
   /* радиус обложки = 16 (карточка) − 8 (отступ) */
@@ -52,11 +56,10 @@
   /* трек без длительности (эфир): время скрыто, перемотки нет */
   .nodur .bottom .time { visibility: hidden; }
   .nodur .bar, .nodur .cbar { pointer-events: none; opacity: .4; }
-  @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { transition: none !important; animation: none !important; }
-  }
   .main { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; position: relative; }
   .meta { padding-right: 24px; overflow: hidden; }
+  /* арабские и ивритские названия читаются справа налево, но стоят там же, где остальные */
+  .title, .artist { text-align: left; unicode-bidi: plaintext; }
   .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* длинное название: обычно с многоточием, под курсором прокручивается бегущей строкой */
   .card:hover .title.scroll { text-overflow: clip; }
@@ -73,17 +76,17 @@
   button:active { transform: scale(.97); }
   button:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
   button svg { width: 16px; height: 16px; fill: currentColor; }
-  #play { width: 36px; height: 36px; background: var(--acc); color: #fff; margin: 0 4px; }
+  #play { width: 36px; height: 36px; background: var(--acc); color: var(--on-acc); margin: 0 4px; }
   #play:hover { background: var(--acc); filter: brightness(1.08); }
   .spacer { flex: 1; }
   .tog { color: var(--muted); position: relative; }
-  .tog.on { color: var(--acc); }
+  .tog.on { color: var(--acc-ink); }
   #repeat.one::after { content: "1"; position: absolute; font-size: 9px; font-weight: 600; right: 4px; bottom: 4px; }
   .time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; min-width: 36px; }
   .time.r { text-align: right; }
   .bar { -webkit-app-region: no-drag; flex: 1; height: 16px; display: flex; align-items: center; cursor: pointer; margin: 0 8px; position: relative; }
   .bar i { display: block; height: 4px; width: 100%; background: var(--track); border-radius: 2px; position: relative; overflow: hidden; transition: transform 150ms var(--ease); }
-  .bar b { position: absolute; left: 0; top: 0; bottom: 0; background: var(--acc); border-radius: 2px; }
+  .bar b { position: absolute; left: 0; top: 0; bottom: 0; background: var(--acc-ink); border-radius: 2px; }
   .bar:hover i, .bar.drag i { transform: scaleY(1.5); }
   .bar.drag .tip { opacity: 1; }
   .tip { position: absolute; bottom: 16px; transform: translateX(-50%); background: var(--raised); color: var(--fg); border: 1px solid var(--border); font-size: 11px; font-variant-numeric: tabular-nums; padding: 2px 6px; border-radius: 4px; pointer-events: none; opacity: 0; white-space: nowrap; transition: opacity 160ms var(--ease); }
@@ -91,15 +94,17 @@
 
   /* Громкость: шкала из десяти делений всплывает поверх нижней строки */
   .volpop {
-    position: absolute; left: 0; right: 0; bottom: 0; height: 24px; display: flex; align-items: center; gap: 8px;
+    position: absolute; left: 0; right: 0; bottom: 0; height: 20px; display: flex; align-items: center; gap: 8px;
     background: rgba(var(--bg-rgb), 1); opacity: 0; pointer-events: none; transition: opacity 160ms var(--ease); -webkit-app-region: no-drag;
   }
   .volpop.show { opacity: 1; pointer-events: auto; }
-  .volpop button { width: 24px; height: 24px; color: var(--dim); }
+  /* шкалу вызвало колесо или горячая клавиша: она только показывает и не мешает нажимать на то, что под ней */
+  .volpop.glance { pointer-events: none; }
+  .volpop button { width: 20px; height: 20px; color: var(--dim); }
   .vbar { flex: 1; height: 16px; display: flex; align-items: center; cursor: pointer; }
   .vbar i { flex: 1; display: flex; gap: 2px; height: 8px; }
   .vbar s { flex: 1; background: var(--track); border-radius: 2px; transition: background-color 120ms var(--ease); }
-  .vbar s.on { background: var(--acc); }
+  .vbar s.on { background: var(--acc-ink); }
   .vval { width: 36px; text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
   #x { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; color: var(--muted); opacity: 0; z-index: 2; transition: opacity 150ms var(--ease), background-color 150ms var(--ease); }
@@ -116,16 +121,30 @@
   .compact .ctl { position: static; }
   .compact .bottom, .compact .extra, .compact #x { display: none !important; }
   .compact .cbar { display: block; }
-  .cbar { display: none; position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: var(--track); cursor: pointer; -webkit-app-region: no-drag; transform-origin: bottom; transition: transform 150ms var(--ease); }
-  .cbar b { position: absolute; left: 0; top: 0; bottom: 0; background: var(--acc); }
-  .cbar:hover { transform: scaleY(1.5); }
+  /* полоска в 4 пикселя, а попасть можно в 10 */
+  .cbar { display: none; position: absolute; left: 0; right: 0; bottom: 0; height: 10px; cursor: pointer; -webkit-app-region: no-drag; }
+  .cbar i { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: var(--track); transform-origin: bottom; transition: transform 150ms var(--ease); }
+  .cbar b { position: absolute; left: 0; top: 0; bottom: 0; background: var(--acc-ink); }
+  .cbar:hover i, .cbar.drag i { transform: scaleY(1.5); }
   .compact .layout { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1; }
   .compact .ctl { flex: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+  }
+  /* контрастные темы Windows: цвета берутся из системы, полоски и состояния рисуем её же цветами */
+  @media (forced-colors: active) {
+    .card { background: Canvas; border-color: CanvasText; }
+    #play { background: ButtonText; color: ButtonFace; forced-color-adjust: none; }
+    .tog.on { color: Highlight; forced-color-adjust: none; }
+    .bar i, .cbar i, .vbar s { background: GrayText; forced-color-adjust: none; }
+    .bar b, .cbar b, .vbar s.on { background: Highlight; forced-color-adjust: none; }
+  }
 </style>
 </head>
 <body>
 <div class="card empty" id="card">
-  <div class="art noart" id="art"><i class="lay"></i><i class="lay"></i></div>
+  <div class="art noart" id="art" role="button"><i class="lay"></i><i class="lay"></i></div>
   <div class="main" id="main">
     <div class="layout">
       <div class="meta" style="flex:1;min-width:0">
@@ -155,9 +174,10 @@
       </div>
     </div>
   </div>
-  <div class="cbar" id="cbar"><b id="cfill" style="width:0"></b></div>
+  <div class="cbar" id="cbar"><i><b id="cfill" style="width:0"></b></i></div>
   <button id="x"><svg viewBox="0 0 10 10"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="1.6"/></svg></button>
 </div>
+<script src="color.js"></script>
 <script src="bridge.js"></script>
 <script>
   const $ = (id) => document.getElementById(id);
@@ -172,8 +192,10 @@
     vol2: '<path d="M7.1 1.9C7.5 1.5 8 1.8 8 2.2v11.6c0 .4-.5.7-.9.4L4 11H1.5a.5.5 0 0 1-.5-.5v-5c0-.3.2-.5.5-.5H4zM15 8a6 6 0 0 1-5.5 6v-1.5a4.5 4.5 0 0 0 0-9V2A6 6 0 0 1 15 8zm-3 0a3 3 0 0 1-2.5 3V5A3 3 0 0 1 12 8z"/>',
   };
   const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`; };
-  let T = {}, C = {}, S = { playing: false, pos: 0, dur: 0, volume: 100 };
-  let lastArt = null, posAt = 0, posBase = 0, pendingVol = null, pendingUntil = 0, flashT = null;
+  const EMPTY = { playing: false, pos: 0, dur: 0, volume: 100 };
+  // null — страница SoundCloud ещё ничего не сообщала
+  let T = {}, C = {}, S = EMPTY, known = false;
+  let lastArt = null, posAt = 0, posBase = 0, pendingVol = null, pendingUntil = 0;
 
   // 10 делений громкости
   for (let i = 0; i < 10; i++) $('vsteps').appendChild(document.createElement('s'));
@@ -182,11 +204,12 @@
     C = c; T = c.strings || {};
     document.documentElement.lang = c.lang;
     const awake = document.body.classList.contains('awake');
-    document.body.className = [c.size === 'compact' ? 'compact' : '', c.theme === 'light' ? 'light' : '', c.lock ? 'locked' : '', c.dim ? 'dim' : '', awake ? 'awake' : ''].join(' ');
+    document.body.className = [c.size === 'compact' ? 'compact' : '', c.theme === 'light' ? 'light' : '', c.lock ? 'locked' : '', c.dim ? 'dim' : '', (c.opacity || 96) < 80 ? 'thin' : '', awake ? 'awake' : ''].join(' ');
     document.body.style.zoom = (c.scale || 100) / 100;
     const r = document.documentElement.style;
-    if (c.dim) r.setProperty('--dim', c.dim / 100);
+    if (c.dim) r.setProperty('--dim-level', c.dim / 100);
     r.setProperty('--acc', c.accent || '#ff5500');
+    r.setProperty('--on-acc', color.on(c.accent));
     r.setProperty('--alpha', (c.opacity || 96) / 100);
     applyArtColor();
     if (c.theme === 'art') loadArtColor(S.art);
@@ -198,7 +221,7 @@
     $('ctl').hidden = compact;
     $('vol').hidden = !c.showVolume;
     document.querySelectorAll('.extra').forEach((e) => (e.hidden = !c.showExtra || !S.hasExtra));
-    const tt = { prev: 'prev', next: 'next', like: 'like', shuffle: 'shuffle', repeat: 'repeat', vol: 'volume', x: 'hideHint', art: 'openHint' };
+    const tt = { prev: 'prev', next: 'next', like: 'like', shuffle: 'shuffle', repeat: 'repeat', x: 'hideHint', art: 'openHint' };
     for (const [id, k] of Object.entries(tt)) { $(id).title = T[k] || ''; $(id).setAttribute('aria-label', T[k] || ''); }
     render();
     setupMarquee(); // размер, масштаб или режим могли измениться — пересчитать бегущую строку
@@ -228,9 +251,16 @@
   let artColor = null, artColorUrl = null;
   function applyArtColor() {
     const r = document.documentElement.style;
-    if (C.theme !== 'art' || !artColor) { r.removeProperty('--bg-rgb'); return; }
-    const k = 0.35; // затемняем цвет обложки, чтобы текст читался
-    r.setProperty('--bg-rgb', `${Math.round(artColor.r * k + 12)}, ${Math.round(artColor.g * k + 12)}, ${Math.round(artColor.b * k + 14)}`);
+    let bg = C.theme === 'light' ? [255, 255, 255] : [25, 25, 27];
+    if (C.theme !== 'art' || !artColor) r.removeProperty('--bg-rgb');
+    else {
+      // затемняем цвет обложки, чтобы текст читался; у почти белых обложек — ещё сильнее
+      const dark = [artColor.r * 0.35 + 12, artColor.g * 0.35 + 12, artColor.b * 0.35 + 14];
+      const k = Math.min(1, 57 / Math.max(...dark));
+      bg = dark.map((v) => Math.round(v * k));
+      r.setProperty('--bg-rgb', bg.join(', '));
+    }
+    r.setProperty('--acc-ink', color.ink(C.accent, bg));
   }
   function loadArtColor(url) {
     if ((url || null) === artColorUrl) return;
@@ -256,6 +286,17 @@
     img.src = url;
   }
 
+  // Вторая строка: обычно исполнитель, а на время действия — то, что меняют: «Громкость 40%», «1:20 / 3:45»
+  let line2 = '', note = null, noteT = 0;
+  const paintLine2 = () => { $('artist').textContent = (note ?? line2) || '\u00a0'; };
+  function say(text, ms) {
+    clearTimeout(noteT);
+    note = text;
+    paintLine2();
+    if (ms) noteT = setTimeout(() => { note = null; paintLine2(); }, ms);
+  }
+  const hush = () => { clearTimeout(noteT); note = null; paintLine2(); };
+
   // Смена трека: текст гаснет, меняется и поднимается на место
   let metaKey = null;
   function setMeta(title, artist) {
@@ -265,7 +306,8 @@
     metaKey = key;
     const apply = () => {
       $('titleText').textContent = title;
-      if (!flashT) $('artist').textContent = artist || ' ';
+      line2 = artist;
+      paintLine2();
       setupMarquee();
     };
     if (first) return apply();
@@ -279,8 +321,9 @@
     const has = !!s.title && !s.offline;
     $('card').classList.toggle('empty', !has);
     $('card').classList.toggle('nodur', !s.dur);
-    if (s.offline) setMeta(T.offline || '', T.offlineHint || '');
-    else setMeta(s.title || T.nothingPlaying || '', s.artist || '');
+    if (s.offline) setMeta(T.offline || '', (C.size === 'compact' ? T.offlineShort : T.offlineHint) || '');
+    else if (s.title) setMeta(s.title, s.artist || '');
+    else setMeta((known ? T.nothingPlaying : T.loading) || '', (known && T.nothingHint) || '');
     $('title').title = s.title || '';
     if (s.art !== lastArt) { lastArt = s.art; setArt(s.art); }
     $('playIcon').innerHTML = s.playing ? ICON.pause : ICON.play;
@@ -298,32 +341,39 @@
   }
 
   function renderVolume() {
-    const v = Date.now() < pendingUntil && pendingVol != null ? pendingVol : (S.muted ? 0 : S.volume);
+    const v = curVol();
     const icon = v === 0 ? ICON.vol0 : v < 50 ? ICON.vol1 : ICON.vol2;
     $('volIcon').innerHTML = icon; $('muteIcon').innerHTML = icon;
-    $('mute').title = S.muted ? T.unmute : T.mute;
+    for (const id of ['mute', 'vol']) {
+      $(id).title = (v === 0 ? T.unmute : T.mute) || '';
+      $(id).setAttribute('aria-label', $(id).title);
+    }
     $('vval').textContent = v + '%';
     [...$('vsteps').children].forEach((el, i) => el.classList.toggle('on', i < Math.round(v / 10)));
     $('vol').classList.toggle('on', $('volpop').classList.contains('show'));
   }
 
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
   function setupMarquee() {
     const box = $('title');
     box.classList.remove('scroll');
+    if (calm.matches) return; // название целиком — во всплывающей подсказке
     requestAnimationFrame(() => {
       const over = box.scrollWidth - box.clientWidth;
       if (over > 4) {
-        box.style.setProperty('--shift', `-${over + 8}px`);
+        // название, которое читается справа налево, выезжает в другую сторону
+        const rtl = /^[^A-Za-z\u00c0-\u052f]*[\u0590-\u08ff]/.test($('titleText').textContent);
+        box.style.setProperty('--shift', `${rtl ? '' : '-'}${over + 8}px`);
         box.style.setProperty('--dur', `${Math.max(6, over / 18)}s`);
         box.classList.add('scroll');
       }
     });
   }
 
-  // Плавная полоса прогресса между обновлениями. DOM трогаем только когда значение изменилось,
-  // а на паузе кадры не крутим вовсе — меньше нагрузки на процессор.
+  // Полоса прогресса между обновлениями. За секунду она сдвигается примерно на пиксель, поэтому четырёх
+  // проверок в секунду хватает; на паузе и у спрятанного плеера таймера нет вовсе.
   let scrub = null; // доля 0..1, пока ползунок тянут мышью
-  let shownPct = '', shownCur = '', rafId = 0;
+  let shownPct = '', shownCur = '', timer = 0;
   const curPos = () => (S.playing ? posBase + (performance.now() - posAt) / 1000 : posBase);
   function paintProgress() {
     const pos = scrub != null && S.dur ? scrub * S.dur : curPos();
@@ -332,21 +382,34 @@
     const cur = fmt(Math.min(pos, S.dur || pos));
     if (cur !== shownCur) { shownCur = cur; $('cur').textContent = cur; }
   }
-  function tick() {
+  function kick() {
     paintProgress();
-    rafId = S.playing || scrub != null ? requestAnimationFrame(tick) : 0;
+    const run = S.playing && !document.hidden;
+    if (run && !timer) timer = setInterval(paintProgress, 250);
+    if (!run && timer) { clearInterval(timer); timer = 0; }
   }
-  const kick = () => { if (!rafId) rafId = requestAnimationFrame(tick); };
+  document.addEventListener('visibilitychange', kick);
 
+  let heldUntil = 0; // после перемотки сайт ещё секунду сообщает прежнее место
   sc.onConfig(applyConfig);
   sc.onState((s) => {
     if (!s) return; // состояния ещё нет (страница SoundCloud не загрузилась)
-    S = s; posBase = s.pos || 0; posAt = performance.now();
+    const was = S, first = !known;
+    known = true;
+    S = { ...EMPTY, ...s };
+    const pos = S.pos || 0;
+    if (S.url !== was.url || Date.now() > heldUntil || Math.abs(pos - curPos()) < 3) { posBase = pos; posAt = performance.now(); }
+    else if (S.playing !== was.playing) posAt = performance.now();
     render();
     kick();
+    // громкость поменяли не здесь (горячей клавишей): ненадолго показать, какой она стала
+    const level = (x) => (x.muted ? 0 : x.volume);
+    if (!first && Date.now() > pendingUntil && level(S) !== level(was)) glanceVolume(level(S));
   });
 
-  for (const id of ['prev', 'play', 'next', 'like', 'shuffle', 'repeat', 'mute']) $(id).onclick = () => sc.send(id);
+  for (const id of ['prev', 'next', 'like', 'shuffle', 'repeat', 'mute']) $(id).onclick = () => sc.send(id);
+  // играть нечего: открываем SoundCloud, там выбирают трек
+  $('play').onclick = () => sc.send(known && !S.title && !S.offline ? 'open' : 'play');
   $('x').onclick = () => sc.send('close');
   $('art').onclick = () => sc.send('open');
   document.addEventListener('contextmenu', (e) => { e.preventDefault(); sc.send('menu'); });
@@ -357,58 +420,91 @@
   const frac = (el, e) => { const r = el.getBoundingClientRect(); return Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1); };
   function showTip(f) { $('tip').style.left = (f * 100) + '%'; $('tip').textContent = fmt(f * S.dur); }
   let scrubEl = null;
+  function moveScrub(e) {
+    scrub = frac(scrubEl, e);
+    showTip(scrub);
+    if (scrubEl === $('cbar')) say(`${fmt(scrub * S.dur)} / ${fmt(S.dur)}`); // в компактном виде подсказке нет места
+    paintProgress();
+  }
+  function endScrub(seek) {
+    const f = scrub;
+    scrubEl.classList.remove('drag');
+    scrubEl = null; scrub = null;
+    hush();
+    wake(1200);
+    if (seek && S.dur) {
+      posBase = f * S.dur; posAt = performance.now(); heldUntil = Date.now() + 1500;
+      sc.send('seek', f);
+    }
+    kick();
+  }
   for (const id of ['bar', 'cbar']) {
     $(id).onmousedown = (e) => {
       if (e.button !== 0) return;
-      scrubEl = $(id); scrub = frac(scrubEl, e); showTip(scrub); wake(60000);
-      $('bar').classList.add('drag'); kick(); e.preventDefault();
+      scrubEl = $(id);
+      scrubEl.classList.add('drag');
+      wake(60000);
+      moveScrub(e);
+      e.preventDefault();
     };
   }
-  window.addEventListener('mousemove', (e) => { if (scrubEl) { scrub = frac(scrubEl, e); showTip(scrub); } });
-  window.addEventListener('mouseup', () => {
-    if (!scrubEl) return;
-    const f = scrub;
-    scrubEl = null; scrub = null; $('bar').classList.remove('drag'); wake(1200);
-    if (S.dur) { posBase = f * S.dur; posAt = performance.now(); }
-    sc.send('seek', f); kick();
-  });
   $('bar').onmousemove = (e) => { if (!scrubEl) showTip(frac($('bar'), e)); };
 
   // Громкость
   const pop = $('volpop');
-  let hideT;
-  const showPop = (ms) => { if (C.size === 'compact' || !C.showVolume) return; clearTimeout(hideT); pop.classList.add('show'); renderVolume(); if (ms) hideT = setTimeout(hidePop, ms); };
-  const hidePop = () => { if (pop.matches(':hover') || $('vol').matches(':hover')) return; pop.classList.remove('show'); renderVolume(); };
-  $('vol').onmouseenter = () => showPop();
-  $('vol').onclick = () => (pop.classList.contains('show') ? (pop.classList.remove('show'), renderVolume()) : showPop());
-  $('vol').onmouseleave = () => { hideT = setTimeout(hidePop, 600); };
-  pop.onmouseleave = () => { hideT = setTimeout(hidePop, 400); };
+  let hideT = 0, dragging = false;
+  const hasPop = () => C.size !== 'compact' && C.showVolume;
+  const closePop = () => { pop.classList.remove('show', 'glance'); renderVolume(); };
+  function showPop() { if (!hasPop()) return; clearTimeout(hideT); pop.classList.remove('glance'); pop.classList.add('show'); renderVolume(); }
+  function leavePop(ms) {
+    clearTimeout(hideT);
+    hideT = setTimeout(() => { if (!dragging && !pop.matches(':hover') && !$('vol').matches(':hover')) closePop(); }, ms);
+  }
+  // Показать громкость на мгновение: шкалой, а где её нет — словами
+  function glanceVolume(v) {
+    if (!hasPop()) return say(`${T.volume || 'Volume'} ${v}%`, 1200);
+    if (pop.classList.contains('show') && !pop.classList.contains('glance')) return renderVolume(); // шкалу держит мышь
+    pop.classList.add('show', 'glance');
+    renderVolume();
+    clearTimeout(hideT);
+    hideT = setTimeout(closePop, 1200);
+  }
+  $('vol').onmouseenter = showPop;
+  $('vol').onmouseleave = () => leavePop(600);
+  $('vol').onclick = () => { sc.send('mute'); showPop(); };
   pop.onmouseenter = () => clearTimeout(hideT);
+  pop.onmouseleave = () => leavePop(400);
   const curVol = () => (Date.now() < pendingUntil && pendingVol != null ? pendingVol : (S.muted ? 0 : S.volume));
-  let sentVol = null;
+  let sentVol = null, settleT = 0;
   function setVol(v) {
     v = Math.max(0, Math.min(100, Math.round(v / 10) * 10));
+    const fresh = Date.now() < pendingUntil;
     pendingUntil = Date.now() + 1500;
+    // когда сайт точно ответил — показать то, что получилось на самом деле
+    clearTimeout(settleT);
+    settleT = setTimeout(renderVolume, 1550);
     wake(1500);
-    flashVolume(v); // отклик даже на краю шкалы, когда значение не меняется
-    if (v === pendingVol && v === sentVol) return; // то же деление — не шлём повторно
+    // то же деление — не шлём повторно, но отклик показываем: даже на краю шкалы видно, что колесо крутится
+    const repeat = fresh && v === pendingVol && v === sentVol;
     pendingVol = v; sentVol = v;
     renderVolume();
-    sc.send('volume', v);
+    if (!repeat) sc.send('volume', v);
   }
-  // В компактном режиме шкалы нет: на секунду показываем громкость вместо исполнителя
-  function flashVolume(v) {
-    if (C.size !== 'compact') return;
-    clearTimeout(flashT);
-    $('artist').textContent = `${T.volume || 'Volume'} ${v}%`;
-    flashT = setTimeout(() => { flashT = null; $('artist').textContent = S.artist || ' '; }, 1200);
-  }
-  let dragging = false;
   // левый край шкалы = 0%, правый = 100%
   const volFromEvent = (e) => { const r = $('vbar').getBoundingClientRect(); return ((e.clientX - r.left) / r.width) * 100; };
-  $('vbar').onmousedown = (e) => { dragging = true; setVol(volFromEvent(e)); };
-  window.addEventListener('mousemove', (e) => { if (dragging) setVol(volFromEvent(e)); });
-  window.addEventListener('mouseup', () => (dragging = false));
+  $('vbar').onmousedown = (e) => { if (e.button === 0) { dragging = true; setVol(volFromEvent(e)); } };
+
+  window.addEventListener('mousemove', (e) => {
+    // кнопку отпустили за пределами окна, и об этом не сообщили: ничего не меняем
+    if (!(e.buttons & 1)) { if (scrubEl) endScrub(false); if (dragging) { dragging = false; leavePop(400); } return; }
+    if (scrubEl) moveScrub(e);
+    if (dragging) setVol(volFromEvent(e));
+  });
+  window.addEventListener('mouseup', () => {
+    if (scrubEl) endScrub(true);
+    if (dragging) { dragging = false; leavePop(400); }
+  });
+
   // Колесо над мини-плеером — громкость: один щелчок — одно деление (у обычного колеса wheelDeltaY кратен 120).
   // Тачпад и «плавные» колёса шлют много мелких событий: их копим, 100 пикселей — одно деление.
   let wheelAcc = 0;
@@ -425,10 +521,10 @@
       wheelAcc -= steps * 100;
     }
     if (!steps) return;
-    setVol(curVol() - steps * 10);
-    showPop(1200);
+    const v = Math.max(0, Math.min(100, curVol() - steps * 10));
+    setVol(v);
+    glanceVolume(curVol());
   }, { passive: true });
-
 
   sc.send('ready');
 </script>

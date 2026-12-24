@@ -7,7 +7,7 @@
 <style>
   /* Та же графитовая палитра, что у мини-плеера. Панель 12, поле 4, пункт 12 − 4 = 8 */
   :root {
-    --acc: #ff5500;
+    --acc-ink: #ff5500; /* галочка: выбранный цвет, подогнанный под фон (color.js) */
     --panel: #19191b; --raised: #232325;
     --fg: #ededed; --dim: #a1a1a6; --muted: #85858b;
     --line: rgba(237,237,237,.08);
@@ -32,46 +32,64 @@
     display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px 0 8px; border-radius: 8px;
     cursor: default; outline: none; white-space: nowrap; transition: background-color 120ms var(--ease);
   }
-  .item .mark { flex: none; width: 16px; height: 16px; color: var(--acc); }
+  .item .mark { flex: none; width: 16px; height: 16px; color: var(--acc-ink); }
   .item .mark svg { width: 16px; height: 16px; display: block; }
   .item .label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  /* горячая клавиша или остаток таймера */
+  .item .hint { flex: none; margin-left: 24px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .item .more { flex: none; width: 12px; height: 12px; color: var(--muted); margin-right: -4px; }
+  .item .more svg { width: 12px; height: 12px; display: block; }
+  .item.back .label { font-weight: 600; }
+  .item.back .mark { color: var(--dim); }
   .item.active { background: var(--raised); }
   .item.disabled { color: var(--muted); }
   .item.head { height: auto; min-height: 32px; padding-top: 6px; padding-bottom: 6px; }
   .item.head .label { color: var(--dim); white-space: normal; line-height: 16px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-  .item.danger .label { color: var(--fg); }
   .sep { height: 1px; background: var(--line); margin: 4px 8px; }
   @media (prefers-reduced-motion: reduce) {
     .panel, .panel.in, .item { transition: none !important; transform: none !important; }
+  }
+  @media (forced-colors: active) {
+    .item.active { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+    .item.active :is(.hint, .more, .mark, .label) { color: HighlightText; }
+    .sep { background: CanvasText; }
   }
 </style>
 </head>
 <body>
 <div class="panel" id="panel" role="menu"></div>
+<script src="color.js"></script>
 <script src="bridge.js"></script>
 <script>
   const panel = document.getElementById('panel');
-  const CHECK = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>';
+  const icon = (d) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+  const CHECK = icon('M3.5 8.5l3 3 6-7'), MORE = icon('M6 3l5 5-5 5'), BACK = icon('M10 3L5 8l5 5');
   let items = [], idx = -1;
 
   function render(p) {
-    document.body.className = p.theme === 'light' ? 'light' : '';
-    document.documentElement.style.setProperty('--acc', p.accent || '#ff5500');
-    panel.classList.remove('in');
+    const light = p.theme === 'light';
+    document.body.className = light ? 'light' : '';
+    document.documentElement.style.setProperty('--acc-ink', color.ink(p.accent, light ? [255, 255, 255] : [25, 25, 27]));
+    if (!p.page) panel.classList.remove('in'); // другая страница открытого меню появляется сразу
     panel.innerHTML = '';
     items = [];
     for (const it of p.items) {
-      if (it.type === 'separator') { const s = document.createElement('div'); s.className = 'sep'; panel.appendChild(s); continue; }
+      if (it.type === 'separator') { const s = document.createElement('div'); s.className = 'sep'; s.setAttribute('role', 'separator'); panel.appendChild(s); continue; }
+      const head = it.type === 'header', check = it.type === 'checkbox', back = it.type === 'back', page = it.type === 'page';
       const el = document.createElement('div');
-      el.className = 'item' + (it.enabled === false ? ' disabled' : '') + (it.type === 'header' ? ' head disabled' : '');
-      el.setAttribute('role', it.type === 'checkbox' ? 'menuitemcheckbox' : 'menuitem');
-      if (it.type === 'checkbox') el.setAttribute('aria-checked', String(!!it.checked));
-      el.innerHTML = `<span class="mark">${it.checked ? CHECK : ''}</span><span class="label"></span>`;
-      el.querySelector('.label').textContent = it.label;
-      if (it.type === 'header') el.querySelector('.mark').remove();
-      if (it.enabled !== false && it.type !== 'header') {
+      el.className = 'item' + (head ? ' head' : '') + (back ? ' back' : '');
+      if (!head) el.setAttribute('role', check ? 'menuitemcheckbox' : 'menuitem');
+      if (check) el.setAttribute('aria-checked', String(!!it.checked));
+      if (page) el.setAttribute('aria-haspopup', 'menu');
+      if (!head) el.innerHTML = `<span class="mark">${it.checked ? CHECK : back ? BACK : ''}</span>`;
+      const add = (cls, text) => { const x = document.createElement('span'); x.className = cls; x.textContent = text; el.appendChild(x); return x; };
+      add('label', it.label);
+      if (it.hint) add('hint', it.hint);
+      if (page) add('more', '').innerHTML = MORE;
+      if (!head) {
         const n = items.length;
-        items.push({ el, id: it.id });
+        items.push({ el, id: it.id, back, page });
+        el.tabIndex = -1;
         el.onmouseenter = () => setActive(n);
         el.onclick = () => menu.pick(it.id);
       }
@@ -81,19 +99,27 @@
     // Размер меряем сразу: в скрытом окне requestAnimationFrame не срабатывает
     const r = panel.getBoundingClientRect();
     menu.size(Math.ceil(r.width) + 16, Math.ceil(r.height) + 16);
-    setTimeout(() => panel.classList.add('in'), 16);
+    if (p.page) setActive(0, true);
+    else setTimeout(() => panel.classList.add('in'), 16);
   }
-  function setActive(n) {
+  // `focus` — пункт выбрали с клавиатуры: переносим фокус, чтобы его прочитала программа чтения с экрана
+  function setActive(n, focus) {
     items.forEach((x, i) => x.el.classList.toggle('active', i === n));
     idx = n;
+    if (focus && items[n]) items[n].el.focus();
   }
   panel.onmouseleave = () => setActive(-1);
   document.addEventListener('keydown', (e) => {
+    const n = items.length, back = items.find((x) => x.back);
     if (e.key === 'Escape') return menu.close();
-    if (!items.length) return;
-    if (e.key === 'ArrowDown') { setActive((idx + 1) % items.length); e.preventDefault(); }
-    if (e.key === 'ArrowUp') { setActive((idx - 1 + items.length) % items.length); e.preventDefault(); }
-    if ((e.key === 'Enter' || e.key === ' ') && idx >= 0) { menu.pick(items[idx].id); e.preventDefault(); }
+    if (!n) return;
+    const go = { ArrowDown: (idx + 1) % n, ArrowUp: (idx < 1 ? n : idx) - 1, Home: 0, End: n - 1 }[e.key];
+    if (go !== undefined) setActive(go, true);
+    else if ((e.key === 'Enter' || e.key === ' ') && idx >= 0) menu.pick(items[idx].id);
+    else if (e.key === 'ArrowRight' && idx >= 0 && items[idx].page) menu.pick(items[idx].id);
+    else if ((e.key === 'ArrowLeft' || e.key === 'Backspace') && back) menu.pick(back.id);
+    else return;
+    e.preventDefault();
   });
   document.addEventListener('contextmenu', (e) => e.preventDefault());
   menu.onShow(render);

@@ -1,6 +1,12 @@
 // Замена *-preload.js из Electron: те же window.sc / window.cfg / window.menu поверх Tauri IPC,
 // чтобы HTML-интерфейсы остались почти без изменений.
 (() => {
+  // Мини-плеер внутри страницы настроек (widget.html#preview): тот же вид, но данные даёт сама страница,
+  // а кнопки ничего не делают
+  if (location.hash === '#preview') {
+    window.sc = { send() {}, onConfig: (fn) => { window.preview = { ...window.preview, config: fn }; }, onState: (fn) => { window.preview = { ...window.preview, state: fn }; } };
+    return;
+  }
   const T = window.__TAURI__;
   const invoke = T.core.invoke;
   // ответ на 'ready' / get должен прийти уже после подписки на события, иначе первое событие потеряется
@@ -28,6 +34,9 @@
     set: (key, value) => invoke('settings_set', { key, value }),
     action: (action) => invoke('settings_action', { action }),
     onChange: (fn) => on('settings', fn),
+    onState: (fn) => on('state', fn),
+    // картинка рабочего стола; пусто — её нет
+    wallpaper: () => invoke('wallpaper'),
   };
 
   // своё контекстное меню (menu-preload.js)

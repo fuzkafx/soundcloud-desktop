@@ -18,8 +18,13 @@ New-Item -ItemType Directory -Force $fake | Out-Null
 $setupCopy = Join-Path $fake 'SoundCloud-Desktop-Setup-9.9.9.exe'
 Copy-Item $Setup $setupCopy
 $fileUrl = 'file:///' + ($setupCopy -replace '\\', '/')
-@{ tag_name = 'v9.9.9'; assets = @(@{ name = 'SoundCloud-Desktop-Setup-9.9.9.exe'; browser_download_url = $fileUrl; size = (Get-Item $setupCopy).Length }) } |
+@{ tag_name = 'v9.9.9'; assets = @(@{ name = 'SoundCloud-Desktop-Setup-9.9.9.exe'; browser_download_url = $fileUrl; size = (Get-Item $setupCopy).Length
+  digest = 'sha256:' + (Get-FileHash $setupCopy -Algorithm SHA256).Hash.ToLower() }) } |
   ConvertTo-Json -Depth 4 | Set-Content (Join-Path $fake 'latest.json') -Encoding utf8NoBOM
+# лишний байт в конце не мешает программе работать, зато видно, что установщик действительно заменил файл
+$good = (Get-FileHash $Exe).Hash
+$f = [IO.File]::Open($Exe, 'Append'); $f.WriteByte(0); $f.Close()
+Check 'the program file differs before the update' ((Get-FileHash $Exe).Hash -ne $good)
 $env:SCD_UPDATE_API = 'file:///' + ((Join-Path $fake 'latest.json') -replace '\\', '/')
 $env:SCD_EXTRA_ARGS = '--remote-debugging-port=9222'
 $p = Start-Process $Exe -PassThru
@@ -27,14 +32,16 @@ Check 'app started' (Wait-Until { (Invoke-RestMethod http://127.0.0.1:9222/json/
 Start-Process $Exe -ArgumentList '--settings' -Wait
 Check 'settings open by --settings' (Wait-Until { (Invoke-RestMethod http://127.0.0.1:9222/json/list).url -match 'settings\.html' } 20)
 Start-Sleep 2
-node $cdp settings "cfg.action('checkUpdates')" | Out-Null
+node $cdp settings "document.getElementById('updBtn').click()" | Out-Null
 Check 'update 9.9.9 found' (Wait-Until { (node $cdp settings "document.getElementById('updStatus').textContent") -match '9\.9\.9' } 30)
 node $cdp settings "document.getElementById('updBtn').textContent"
-node $cdp settings "cfg.action('installUpdate')" | Out-Null
+node $cdp settings "document.getElementById('updBtn').click()" | Out-Null
 Check 'app exits for the update' (Wait-Until { $p.HasExited } 60)
 $env:SCD_UPDATE_API = $null
 $env:SCD_EXTRA_ARGS = $null
 Check 'installer starts the app again' (Wait-Until { Get-Process SoundCloud -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } } 60)
+Check 'the program file was replaced' ((Get-FileHash $Exe).Hash -eq $good)
+Check 'no leftovers of the update' (-not (Test-Path "$Exe.old") -and -not (Test-Path "$Exe.new"))
 Start-Sleep 5
 Set-Content "$env:APPDATA\SoundCloud Desktop\quit.request" 'quit'
 Check 'restarted app quits' (Wait-Until { -not (Get-Process SoundCloud -ErrorAction SilentlyContinue) } 20)

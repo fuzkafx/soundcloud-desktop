@@ -9,7 +9,9 @@
 ; - удаляет Electron-версию 1.x и её профиль браузера (сотни мегабайт), настройки сохраняются;
 ; - если программа уже стоит, сразу предлагает обновить её, без выбора папки;
 ; - ставит Microsoft Edge WebView2, если его нет (установщик WebView2 от Microsoft вложен при сборке в GitHub);
-; - тихая установка: /S; /S /RUN — ещё и запустить программу после (так обновляется сама программа).
+; - сначала кладёт новый файл рядом и только потом меняет его со старым: если что-то не так, остаётся прежняя версия;
+; - тихая установка: /S; /S /RUN — ещё и запустить программу после (так обновляется сама программа);
+;   /HIDDEN — запустить сразу в трее, /RESUME — продолжить музыку.
 ; Деинсталлятор по умолчанию удаляет всё: программу, ярлык, записи в реестре, автозапуск,
 ; настройки, данные входа и журналы. Галочку «Настройки и данные входа» можно снять.
 
@@ -44,6 +46,8 @@ RequestExecutionLevel user
 !define RUNVALUE "com.github.soundcloud-desktop"
 !define APPROVEDKEY "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 ; настройки (общие с Electron-версией) и профиль WebView2 (вход в аккаунт, кэш, журнал)
+; запись Electron-версии 1.x (electron-builder). Ищем по ней, а не по названию: «SoundCloud Desktop» есть и у чужой программы
+!define OLDKEY "33c7d056-55e4-5808-83aa-31dc09646a3a"
 !define DATA "$APPDATA\SoundCloud Desktop"
 !define WEBDATA "$LOCALAPPDATA\com.github.soundcloud-desktop"
 !define UPDATER "$LOCALAPPDATA\soundcloud-desktop-updater"
@@ -54,6 +58,7 @@ Name "${APPNAME}"
 ; уже установленная версия (пусто — ставим впервые), есть ли WebView2, тексты первой страницы
 Var OldVer
 Var HasWV2
+Var OldLeft
 Var WelcomeTitleV
 Var WelcomeTextV
 
@@ -130,6 +135,10 @@ LangString CleaningOld ${LANG_ENGLISH} "Removing the browser profile of version 
 LangString CleaningOld ${LANG_RUSSIAN} "Удаляю профиль браузера версии 1.x…"
 LangString NeedWebView2 ${LANG_ENGLISH} "SoundCloud Desktop needs Microsoft Edge WebView2 Runtime, and it was not found.$\r$\n$\r$\nOpen the download page? Install it, then launch SoundCloud."
 LangString NeedWebView2 ${LANG_RUSSIAN} "Для работы SoundCloud Desktop нужен Microsoft Edge WebView2 Runtime, а его нет в системе.$\r$\n$\r$\nОткрыть страницу загрузки? Установите его, затем запустите SoundCloud."
+LangString CantWrite ${LANG_ENGLISH} "Could not replace the program file. The previous version is still in place.$\r$\n$\r$\nClose SoundCloud, make sure the disk has free space and run the installer again."
+LangString CantWrite ${LANG_RUSSIAN} "Не получилось заменить файл программы. Прежняя версия осталась на месте.$\r$\n$\r$\nЗакройте SoundCloud, проверьте, есть ли место на диске, и запустите установщик ещё раз."
+LangString OldForAll ${LANG_ENGLISH} "SoundCloud Desktop 1.x is also installed for all users of this computer. Removing it needs administrator rights: Windows Settings, Apps, SoundCloud Desktop 1."
+LangString OldForAll ${LANG_RUSSIAN} "На компьютере есть ещё SoundCloud Desktop 1.x, установленный для всех пользователей. Удалить его можно с правами администратора: Параметры Windows, Приложения, SoundCloud Desktop 1."
 LangString UnProgram ${LANG_ENGLISH} "Program, Start menu shortcut and autostart"
 LangString UnProgram ${LANG_RUSSIAN} "Программа, ярлык в «Пуске» и автозапуск"
 LangString UnData ${LANG_ENGLISH} "Settings, sign-in data, cache and logs"
@@ -157,7 +166,9 @@ LangString UnData ${LANG_RUSSIAN} "Настройки, данные входа, 
       ${EndIf}
       IntOp $R1 $R1 + 1
       ${If} $R1 > 30
-        nsExec::Exec 'taskkill /F /IM "${EXE}"'
+        ; только наша копия: SoundCloud.exe может быть и у чужой программы
+        System::Call 'kernel32::SetEnvironmentVariable(t "SCD_EXE", t "$INSTDIR\${EXE}")'
+        nsExec::Exec `powershell -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -eq $$env:SCD_EXE } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force }"`
         Pop $R0
         Sleep 1000
         ${Break}
@@ -170,10 +181,8 @@ LangString UnData ${LANG_RUSSIAN} "Настройки, данные входа, 
 
 ; ---------- Установка ----------
 
-Function .onInit
-  SetShellVarContext current
-  ReadRegStr $OldVer HKCU "${UNKEY}" "DisplayVersion"
-  ; WebView2 ставится в систему (HKLM) или для пользователя (HKCU); 32-битный установщик сам читает WOW6432Node
+; WebView2 ставится в систему (HKLM) или для пользователя (HKCU); 32-битный установщик сам читает WOW6432Node
+Function FindWebView2
   StrCpy $HasWV2 1
   ReadRegStr $0 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\${WEBVIEW2}" "pv"
   ${If} $0 == ""
@@ -184,6 +193,12 @@ Function .onInit
   ${OrIf} $0 == "0.0.0.0"
     StrCpy $HasWV2 0
   ${EndIf}
+FunctionEnd
+
+Function .onInit
+  SetShellVarContext current
+  ReadRegStr $OldVer HKCU "${UNKEY}" "DisplayVersion"
+  Call FindWebView2
 !ifndef WV2_BOOTSTRAPPER
   ; сборка без вложенного установщика WebView2: только подсказываем, где его взять
   ${If} $HasWV2 == 0
@@ -212,66 +227,94 @@ Function DirectoryPre
   ${EndIf}
 FunctionEnd
 
-; Electron-версия 1.x (electron-builder): запись «SoundCloud Desktop 1.x.x» в списке программ.
-; Её деинсталлятор запускаем тихо и ждём (_?= — не копировать себя во временную папку),
+; Electron-версия 1.x. Её деинсталлятор запускаем тихо и ждём (_?= — не копировать себя во временную папку),
 ; данные программы он не трогает: settings.json остаётся и подходит новой версии.
+; $OldLeft = 1 — удалить не получилось: её запись и профиль не трогаем.
 Function RemoveElectron
-  StrCpy $0 0
-  ${Do}
-    EnumRegKey $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall" $0
-    ${If} $1 == ""
-      ${Break}
+  StrCpy $OldLeft 0
+  ReadRegStr $2 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${OLDKEY}" "DisplayName"
+  ${If} $2 == ""
+    Return
+  ${EndIf}
+  ReadRegStr $4 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${OLDKEY}" "QuietUninstallString"
+  ${If} $4 == ""
+    ReadRegStr $4 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${OLDKEY}" "UninstallString"
+    StrCpy $4 "$4 /S"
+  ${EndIf}
+  Call OldFolder
+  DetailPrint "$(RemovingOld)"
+  ClearErrors
+  ${If} $5 != ""
+    ExecWait '$4 _?=$5' $6
+  ${Else}
+    ExecWait '$4' $6
+  ${EndIf}
+  ${If} ${Errors}
+    ; деинсталлятора уже нет: папку удалили вручную, осталась одна запись
+    ${If} $5 != ""
+    ${AndIf} ${FileExists} "$5\*.exe"
+      StrCpy $OldLeft 1
     ${EndIf}
-    IntOp $0 $0 + 1
-    ReadRegStr $2 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\$1" "DisplayName"
-    StrCpy $3 $2 20
-    ${If} $3 == "SoundCloud Desktop 1"
-      ReadRegStr $4 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\$1" "QuietUninstallString"
-      ; electron-builder пишет путь не в ключ удаления, а в HKCU\Software\<тот же GUID>
-      ReadRegStr $5 HKCU "Software\$1" "InstallLocation"
-      ${If} $5 == ""
-        ; запасной путь: папка деинсталлятора из UninstallString ("C:\...\Uninstall ....exe" /currentuser)
-        ReadRegStr $6 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\$1" "UninstallString"
-        StrCpy $7 $6 1
-        ${If} $7 == '"'
-          StrCpy $6 $6 "" 1
-          StrCpy $8 0
-          ${Do}
-            StrCpy $7 $6 1 $8
-            ${If} $7 == '"'
-            ${OrIf} $7 == ""
-              ${Break}
-            ${EndIf}
-            IntOp $8 $8 + 1
-          ${Loop}
-          StrCpy $6 $6 $8
-          ${GetParent} $6 $5
-        ${EndIf}
+  ${ElseIf} $6 != 0
+    StrCpy $OldLeft 1
+  ${EndIf}
+  ${If} $OldLeft == 1
+    DetailPrint "1.x: $6"
+    Return
+  ${EndIf}
+  ${If} $5 != ""
+    ; _?= оставляет сам деинсталлятор («Uninstall SoundCloud.exe» или «Uninstall SoundCloud Desktop.exe»)
+    Delete "$5\Uninstall *.exe"
+    ; не /r: всё своё деинсталлятор уже удалил, чужие файлы не трогаем
+    RMDir "$5"
+  ${EndIf}
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${OLDKEY}"
+FunctionEnd
+
+; Папка версии 1.x в $5; пусто — не нашли
+Function OldFolder
+  ; electron-builder пишет путь не в ключ удаления, а в HKCU\Software\<тот же GUID>
+  ReadRegStr $5 HKCU "Software\${OLDKEY}" "InstallLocation"
+  ${If} $5 != ""
+    Return
+  ${EndIf}
+  ; запасной путь: папка деинсталлятора из UninstallString ("C:\...\Uninstall ....exe" /currentuser)
+  ReadRegStr $6 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${OLDKEY}" "UninstallString"
+  StrCpy $7 $6 1
+  ${If} $7 == '"'
+    StrCpy $6 $6 "" 1
+    StrCpy $8 0
+    ${Do}
+      StrCpy $7 $6 1 $8
+      ${If} $7 == '"'
+      ${OrIf} $7 == ""
+        ${Break}
       ${EndIf}
-      ${If} $4 == ""
-        ReadRegStr $4 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\$1" "UninstallString"
-        StrCpy $4 "$4 /S"
-      ${EndIf}
-      DetailPrint "$(RemovingOld)"
-      ${If} $5 != ""
-        ExecWait '$4 _?=$5'
-        ; _?= оставляет сам деинсталлятор («Uninstall SoundCloud.exe» или «Uninstall SoundCloud Desktop.exe»)
-        Delete "$5\Uninstall *.exe"
-        ; не /r: всё своё деинсталлятор уже удалил, чужие файлы не трогаем
-        RMDir "$5"
-      ${Else}
-        ExecWait '$4'
-      ${EndIf}
-      DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\$1"
-      StrCpy $0 0 ; список сдвинулся — начать сначала
-    ${EndIf}
-  ${Loop}
+      IntOp $8 $8 + 1
+    ${Loop}
+    StrCpy $6 $6 $8
+    ${GetParent} $6 $5
+  ${EndIf}
+FunctionEnd
+
+; 1.x, установленная для всех: удалить её без прав администратора нельзя, поэтому только говорим о ней
+Function MentionOldForAll
+  SetRegView 64
+  ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${OLDKEY}" "DisplayName"
+  SetRegView 32
+  ${If} $0 == ""
+    ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${OLDKEY}" "DisplayName"
+  ${EndIf}
+  ${If} $0 != ""
+    DetailPrint "$(OldForAll)"
+    MessageBox MB_OK|MB_ICONINFORMATION "$(OldForAll)" /SD IDOK
+  ${EndIf}
 FunctionEnd
 
 ; Профиль браузера Electron-версии (вход, кэш — сотни мегабайт) лежит рядом с settings.json.
 ; Версия 2.x хранит там только файлы, папок не создаёт, поэтому удаляем все папки и служебные файлы Chromium.
 Function CleanElectronProfile
-  ${IfNot} ${FileExists} "${DATA}\*.*"
+  ${IfNot} ${FileExists} "${DATA}\Local State"
     Return
   ${EndIf}
   DetailPrint "$(CleaningOld)"
@@ -293,6 +336,9 @@ Function CleanElectronProfile
   Delete "${DATA}\Cookies-journal"
   Delete "${DATA}\DIPS"
   Delete "${DATA}\DIPS-journal"
+  Delete "${DATA}\DIPS-wal"
+  Delete "${DATA}\DIPS-shm"
+  Delete "${DATA}\declarative_performance_observer.db*"
   Delete "${DATA}\SharedStorage"
   Delete "${DATA}\Trust Tokens"
   Delete "${DATA}\Trust Tokens-journal"
@@ -300,13 +346,95 @@ Function CleanElectronProfile
   Delete "${DATA}\lockfile"
 FunctionEnd
 
+; Запустить программу после тихого обновления: /RUN, с теми же условиями, что были до него
+Function StartAfterUpdate
+  ${IfNot} ${Silent}
+    Return
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $CMDLINE "/RUN" $0
+  ${If} ${Errors}
+    Return
+  ${EndIf}
+  StrCpy $1 ""
+  ClearErrors
+  ${GetOptions} $CMDLINE "/HIDDEN" $0
+  ${IfNot} ${Errors}
+    StrCpy $1 "$1 --hidden"
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $CMDLINE "/RESUME" $0
+  ${IfNot} ${Errors}
+    StrCpy $1 "$1 --resume"
+  ${EndIf}
+  Exec '"$INSTDIR\${EXE}"$1'
+FunctionEnd
+
+; Обновить не вышло: возвращаем человеку прежнюю программу, а не пустое место
+Function .onInstFailed
+  Delete "$INSTDIR\${EXE}.new"
+  ${If} ${FileExists} "$INSTDIR\${EXE}"
+    Call StartAfterUpdate
+  ${EndIf}
+FunctionEnd
+
+; Новый файл пишем рядом и меняем местами со старым: при нехватке места или занятом файле остаётся прежняя версия
+Function PutProgram
+  SetOutPath "$INSTDIR"
+  Delete "$INSTDIR\${EXE}.old"
+  ClearErrors
+  SetOverwrite try
+  File "/oname=${EXE}.new" "${EXE_PATH}"
+  SetOverwrite on
+  ${If} ${Errors}
+    Goto failed
+  ${EndIf}
+  StrCpy $R1 0
+  ${Do}
+    ClearErrors
+    ${If} ${FileExists} "$INSTDIR\${EXE}"
+      Rename "$INSTDIR\${EXE}" "$INSTDIR\${EXE}.old"
+    ${EndIf}
+    ${IfNot} ${Errors}
+      ${Break}
+    ${EndIf}
+    IntOp $R1 $R1 + 1
+    ${If} $R1 > 20 ; файл держит, например, антивирус
+      Goto failed
+    ${EndIf}
+    Sleep 500
+  ${Loop}
+  ClearErrors
+  Rename "$INSTDIR\${EXE}.new" "$INSTDIR\${EXE}"
+  ${If} ${Errors}
+    Rename "$INSTDIR\${EXE}.old" "$INSTDIR\${EXE}"
+    Goto failed
+  ${EndIf}
+  Delete "$INSTDIR\${EXE}.old"
+  Return
+failed:
+  DetailPrint "$(CantWrite)"
+  MessageBox MB_OK|MB_ICONSTOP "$(CantWrite)" /SD IDOK
+  Abort
+FunctionEnd
+
 Section "Install"
   SetShellVarContext current
   !insertmacro CLOSE_APP
+  ; 1.x в той же папке удаляем заранее, иначе её деинсталлятор сотрёт и новую программу
+  Call OldFolder
+  ${If} $5 == $INSTDIR
+    Call RemoveElectron
+  ${EndIf}
+  Call PutProgram
+  WriteUninstaller "$INSTDIR\uninstall.exe"
   Call RemoveElectron
-  Call CleanElectronProfile
-  ; копия установщика 1.x для автообновления (больше 100 МБ)
-  RMDir /r "${UPDATER}"
+  ${If} $OldLeft == 0
+    Call CleanElectronProfile
+    ; копия установщика 1.x для автообновления (больше 100 МБ)
+    RMDir /r "${UPDATER}"
+  ${EndIf}
+  Call MentionOldForAll
 
 !ifdef WV2_BOOTSTRAPPER
   ${If} $HasWV2 == 0
@@ -315,13 +443,15 @@ Section "Install"
     File "/oname=$PLUGINSDIR\MicrosoftEdgeWebview2Setup.exe" "MicrosoftEdgeWebview2Setup.exe"
     ExecWait '"$PLUGINSDIR\MicrosoftEdgeWebview2Setup.exe" /silent /install' $0
     DetailPrint "WebView2: $0"
+    Call FindWebView2
+    ${If} $HasWV2 == 0
+    ${AndIfNot} ${Silent}
+      ${If} ${Cmd} `MessageBox MB_YESNO|MB_ICONEXCLAMATION "$(NeedWebView2)" IDYES`
+        ExecShell "open" "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
 !endif
-
-  SetOutPath "$INSTDIR"
-  SetOverwrite on
-  File "/oname=${EXE}" "${EXE_PATH}"
-  WriteUninstaller "$INSTDIR\uninstall.exe"
 
   CreateShortcut "${SHORTCUT}" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0 SW_SHOWNORMAL "" "${APPNAME}"
 
@@ -343,14 +473,7 @@ Section "Install"
 
   ; автозапуск был включён в прежней версии — путь к программе обновится при её первом запуске
 
-  ; тихое обновление из самой программы: /S /RUN — запустить новую версию
-  ${If} ${Silent}
-    ClearErrors
-    ${GetOptions} $CMDLINE "/RUN" $0
-    ${IfNot} ${Errors}
-      Exec '"$INSTDIR\${EXE}"'
-    ${EndIf}
-  ${EndIf}
+  Call StartAfterUpdate
 SectionEnd
 
 ; ---------- Удаление ----------
@@ -363,6 +486,8 @@ Section "un.$(UnProgram)" UnProgram
   SectionIn RO
   !insertmacro CLOSE_APP
   Delete "$INSTDIR\${EXE}"
+  Delete "$INSTDIR\${EXE}.old"
+  Delete "$INSTDIR\${EXE}.new"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "${SHORTCUT}"

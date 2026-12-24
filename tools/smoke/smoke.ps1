@@ -1,5 +1,6 @@
 # Проверка запуска собранной программы (GitHub Actions, windows-latest):
-# страница и свои окна загрузились, окно входа закрывается по window.close(), программа выходит по quit.request.
+# страница и свои окна загрузились, окно входа закрывается по window.close(), мини-плеер показывается и прячется,
+# настройки открываются и сохраняются, программа выходит по quit.request.
 param([Parameter(Mandatory)][string]$Exe)
 $ErrorActionPreference = 'Stop'
 Add-Type @"
@@ -44,6 +45,42 @@ Check 'sign-in window opens' (Wait-Until { [SmokeWin]::Visible($p.Id) -gt $n0 } 
 Start-Sleep 3
 node $cdp close-popup
 Check 'sign-in window closes by window.close()' (Wait-Until { [SmokeWin]::Visible($p.Id) -eq $n0 } 15)
+
+# ссылка «в новом окне» на сам SoundCloud открывается в программе, а не пропадает
+node $cdp main "(() => { const a = document.createElement('a'); a.href = 'https://soundcloud.com/charts'; a.target = '_blank'; document.body.append(a); a.click(); })()" | Out-Null
+Check 'a new-window link to SoundCloud opens' (Wait-Until { (& $pages) -match 'soundcloud\.com/charts' } 20)
+
+# ---------- Настройки ----------
+$settingsFile = "$env:APPDATA\SoundCloud Desktop\settings.json"
+function Js([string]$code) { node $cdp settings $code }
+Start-Process $Exe -ArgumentList '--settings' -Wait
+Check 'settings open by --settings' (Wait-Until { (& $pages) -match 'settings\.html' } 20)
+Check 'settings are filled in' (Wait-Until { (Js "document.getElementById('updStatus').textContent") -match '\d+\.\d+\.\d+' } 15)
+Check 'no empty labels' ((Js "[...document.querySelectorAll('[data-t]')].filter((e) => !e.textContent || e.textContent === e.dataset.t).map((e) => e.dataset.t).join()") -in '', '""')
+New-Item -ItemType Directory -Force shots | Out-Null
+foreach ($tab in 'main', 'widget', 'keys') {
+  Js "location.hash = '$tab'" | Out-Null
+  Start-Sleep 1
+  node $cdp shot "shots/settings-$tab.png"
+  Check "tab $tab is shown" ((Js "document.getElementById('page-$tab').hidden === false && document.querySelectorAll('.page:not([hidden])').length === 1") -eq 'true')
+}
+Js "location.hash = 'widget'" | Out-Null
+Check 'the preview shows a track' (Wait-Until { (Js "document.getElementById('player').contentDocument.getElementById('titleText').textContent.length > 0") -eq 'true' } 10)
+Js "document.querySelector('[name=widgetSize][value=compact]').click()" | Out-Null
+Check 'a setting is saved' (Wait-Until { (Get-Content $settingsFile -Raw | ConvertFrom-Json).widgetSize -eq 'compact' } 10)
+Js "document.querySelector('.mark.tl').click()" | Out-Null
+Check 'the corner is saved' (Wait-Until { (Get-Content $settingsFile -Raw | ConvertFrom-Json).widgetPos.corner -eq 'tl' } 10)
+
+$n1 = [SmokeWin]::Visible($p.Id)
+Js "document.getElementById('showWidget').click()" | Out-Null
+Check 'the mini player is shown' (Wait-Until { [SmokeWin]::Visible($p.Id) -eq $n1 + 1 } 10)
+Start-Sleep 2
+Js "document.getElementById('showWidget').click()" | Out-Null
+Check 'the mini player is hidden' (Wait-Until { [SmokeWin]::Visible($p.Id) -eq $n1 } 10)
+Start-Sleep 3
+Check 'the mini player stays hidden' ([SmokeWin]::Visible($p.Id) -eq $n1)
+Js "dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))" | Out-Null
+Check 'Esc closes the settings' (Wait-Until { -not ((& $pages) -match 'settings\.html') } 10)
 
 Set-Content "$env:APPDATA\SoundCloud Desktop\quit.request" 'quit'
 Check 'quits on quit.request' (Wait-Until { $p.HasExited } 15)
