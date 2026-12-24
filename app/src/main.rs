@@ -37,7 +37,7 @@ use std::{
 };
 
 use instance::{COMMANDS, cmd_request_path, data_dir, local_dir, quit_request_path, show_request_path, test_copy};
-use main_window::{create_main, hide_main, load_deferred, offline_page, reload_page, show_main, system_dark, toggle_main, user_agent};
+use main_window::{create_main, load_deferred, offline_page, reload_page, show_main, system_dark, toggle_main, user_agent};
 use menu::Item;
 use menus::{Act, menu_action, show_menu, tray_items, widget_items};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};

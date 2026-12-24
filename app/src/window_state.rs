@@ -62,7 +62,7 @@ pub(crate) fn save_window_state(app: &AppHandle) {
     let (iconic, zoomed) = shape(&w);
     // свёрнутое окно, которое развернётся на весь экран, — тоже развёрнутое
     let iconic_zoomed = iconic && hwnd_of(&w).is_some_and(win32::restores_maximized);
-    let maximized = zoomed || iconic_zoomed || PENDING_MAXIMIZE.load(Ordering::Relaxed);
+    let maximized = zoomed || iconic_zoomed || main_window::PENDING_MAXIMIZE.load(Ordering::Relaxed);
     let state = json!({ "x": x.round(), "y": y.round(), "width": width.round(), "height": height.round(), "maximized": maximized });
     let _ = std::fs::write(window_state_path(), state.to_string());
 }
