@@ -4,7 +4,7 @@ Unofficial desktop client for [soundcloud.com](https://soundcloud.com) on Window
 
 **[Русский](#русский)** · **[English](#english)**
 
-> Not affiliated with, endorsed or sponsored by SoundCloud. It is the regular SoundCloud website in its own window, nothing is modified or downloaded.
+> Not affiliated with, endorsed or sponsored by SoundCloud. It is the regular SoundCloud website in its own window. The app adds its own controls around it and does not download music.
 
 <p align="center">
   <img src="docs/widget.gif" alt="Mini player: volume, pause, next track" width="552">
@@ -17,11 +17,13 @@ Unofficial desktop client for [soundcloud.com](https://soundcloud.com) on Window
 ![Main window](docs/main-window.png)
 
 <p align="center">
-  <img src="docs/settings.png" alt="Settings" width="420">
+  <img src="docs/settings.png" alt="Settings: the mini player tab with a live preview" width="410">
+  &nbsp;&nbsp;
+  <img src="docs/settings-keys.png" alt="Settings: hotkeys on a drawn keyboard" width="410">
 </p>
 
 <p align="center">
-  <img src="docs/menu.png" alt="Mini player menu" width="221">
+  <img src="docs/menu.png" alt="Tray menu" width="257">
   &nbsp;&nbsp;
   <img src="docs/discord.png" alt="Discord status: listening to a track" width="336">
 </p>
@@ -46,10 +48,12 @@ Unofficial desktop client for [soundcloud.com](https://soundcloud.com) on Window
 
 - Отдельное окно вместо вкладки браузера, своя иконка на панели задач.
 - Крестик сворачивает в трей, музыка продолжает играть.
-- **Мини-плеер** поверх окон: обложка, название, перемотка, назад / пауза / вперёд, лайк, перемешивание и повтор, **громкость** (кнопка или колесо мыши над плеером).
+- **Мини-плеер** поверх окон: обложка, название, перемотка, назад / пауза / вперёд, лайк, перемешивание и повтор, **громкость** (кнопка или колесо мыши над плеером). Прячется, пока открыта игра или видео на весь экран.
 - Компактный и обычный размер, тёмная, светлая, системная тема или цвет по обложке, свой акцентный цвет, прозрачность и масштаб.
 - Прилипание к краям экрана, закрепление положения, контекстное меню по правому клику.
-- Кнопки управления на превью окна в панели задач, медиаклавиши клавиатуры.
+- **Таймер сна:** пауза через 15–90 минут или после текущего трека. Он в меню значка в трее и мини-плеера.
+- Медиапанель Windows (рядом с громкостью и на экране блокировки): обложка, название, перемотка. Работают медиаклавиши и кнопки наушников.
+- Кнопки управления на превью окна в панели задач. Средний клик по значку в трее ставит на паузу.
 - Статус «Слушает» в Discord: трек, исполнитель, обложка, время и кнопка «Слушать на SoundCloud». Отключается в настройках.
 - Запуск вместе с Windows (можно сразу в трей): сайт загружается через 20 секунд, чтобы не тормозить вход в систему.
 - Сама проверяет обновления раз в сутки и ставит новую версию по кнопке «Обновить» в трее или в настройках.
@@ -62,10 +66,9 @@ Unofficial desktop client for [soundcloud.com](https://soundcloud.com) on Window
 
 Открываются тремя способами: правой кнопкой по значку в трее → «Настройки…», правой кнопкой по мини-плееру → «Настройки…» или `Ctrl+,` в главном окне.
 
-- **Основное:** язык, что делает крестик (в трей или выход), автозапуск с Windows, статус в Discord, продолжение воспроизведения после запуска.
-- **Обновления и помощь:** проверка обновлений, «Выйти из аккаунта» (стирает данные входа, если вход перестал работать), журнал программы.
-- **Мини-плеер:** когда показывать, поверх всех окон, прилипание к краям, закрепление положения, регулятор громкости, кнопки «Перемешать» и «Повтор».
-- **Внешний вид:** размер (обычный или компактный), тема, акцентный цвет, непрозрачность, масштаб.
+- **Основное:** запуск вместе с Windows, что делает крестик, язык, статус в Discord (с предпросмотром), обновления, выход из аккаунта, журнал работы.
+- **Мини-плеер:** размер, тема, цвет, непрозрачность, масштаб, кнопки, когда показывать и в каком углу. Сверху живой предпросмотр на вашем рабочем столе.
+- **Клавиши:** все сочетания на нарисованной клавиатуре. Нажмите на сочетание, чтобы записать новое.
 
 Самое нужное есть и в меню по правому клику на мини-плеере.
 
@@ -78,14 +81,16 @@ Unofficial desktop client for [soundcloud.com](https://soundcloud.com) on Window
 | `Ctrl+,` | Настройки |
 | `Ctrl+Q` | Выход |
 
-Глобальные клавиши работают из любой программы, их можно изменить или выключить в «Настройки → Горячие клавиши»:
+Глобальные клавиши работают из любой программы, их можно изменить или выключить в «Настройки → Клавиши»:
 
 | Клавиши | Действие |
 |---|---|
 | `Ctrl+Alt+P` | Играть / пауза |
 | `Ctrl+Alt+→` / `Ctrl+Alt+←` | Следующий / предыдущий трек |
+| `Ctrl+Alt+L` | Поставить лайк |
 | `Ctrl+Alt+↑` / `Ctrl+Alt+↓` | Громче / тише |
 | `Ctrl+Shift+Alt+M` | Выключить звук |
+| `Ctrl+Alt+W` | Показать или спрятать мини-плеер |
 
 Клик по мини-плееру не забирает фокус у программы, в которой вы работаете или играете.
 
@@ -109,10 +114,12 @@ Version 2.x is rewritten in Rust (Tauri): it does everything 1.x on Electron did
 
 - Its own window and taskbar icon instead of a browser tab.
 - The close button sends it to the tray, music keeps playing.
-- **Mini player** that floats on top: artwork, title, seek bar, previous / play-pause / next, like, shuffle and repeat, **volume** (button or mouse wheel over the player).
+- **Mini player** that floats on top: artwork, title, seek bar, previous / play-pause / next, like, shuffle and repeat, **volume** (button or mouse wheel over the player). It hides while a full-screen game or video is open.
 - Normal and compact sizes; dark, light, system or artwork-based theme; custom accent color, opacity and scale.
 - Snaps to screen edges, can be locked in place, right-click menu.
-- Taskbar thumbnail buttons and keyboard media keys.
+- **Sleep timer:** pause after 15 to 90 minutes or after the current track. It is in the tray and mini player menus.
+- Windows media panel (next to the volume and on the lock screen): artwork, title, seeking. Media keys and headphone buttons work.
+- Taskbar thumbnail buttons. A middle click on the tray icon pauses the music.
 - Discord "Listening to" status: track, artist, artwork, time and a "Listen on SoundCloud" button. Can be turned off in settings.
 - Start with Windows (optionally straight to the tray); the site loads 20 seconds later so sign-in to Windows stays fast.
 - Checks for updates once a day and installs the new version from the "Update" button in the tray or settings.
@@ -125,10 +132,9 @@ Version 2.x is rewritten in Rust (Tauri): it does everything 1.x on Electron did
 
 Open them from the tray icon (right-click → "Settings…"), by right-clicking the mini player, or with `Ctrl+,` in the main window.
 
-- **General:** language, what the close button does (tray or quit), start with Windows, Discord status, resume playback on start.
-- **Updates and help:** update check, "Sign out" (erases sign-in data when signing in stops working), the app log.
-- **Mini player:** when to show it, always on top, snap to edges, lock position, volume control, Shuffle and Repeat buttons.
-- **Appearance:** size (normal or compact), theme, accent color, opacity, scale.
+- **General:** start with Windows, what the close button does, language, Discord status (with a preview), updates, sign out, the app log.
+- **Mini player:** size, theme, color, opacity, scale, buttons, when to show it and in which corner. A live preview on your own desktop picture is at the top.
+- **Hotkeys:** every shortcut on a drawn keyboard. Click a shortcut to record a new one.
 
 The most used options are also in the mini player's right-click menu.
 
@@ -147,8 +153,10 @@ Global hotkeys work from any app and can be changed or turned off in Settings �
 |---|---|
 | `Ctrl+Alt+P` | Play / pause |
 | `Ctrl+Alt+→` / `Ctrl+Alt+←` | Next / previous track |
+| `Ctrl+Alt+L` | Like |
 | `Ctrl+Alt+↑` / `Ctrl+Alt+↓` | Volume up / down |
 | `Ctrl+Shift+Alt+M` | Mute |
+| `Ctrl+Alt+W` | Show or hide the mini player |
 
 Clicking the mini player does not take focus away from the app you are working or playing in.
 
@@ -156,23 +164,39 @@ Clicking the mini player does not take focus away from the app you are working o
 
 ## Build from source
 
-Requires Node.js 18+ on Windows.
+The app is written in Rust with [Tauri 2](https://tauri.app) and runs on Microsoft Edge WebView2.
+
+Without installing anything: fork the repository, open Actions → "Build Rust version (2.x)" → Run workflow. The installer and the portable exe are attached to the finished run.
+
+Locally you need Windows, [Rust](https://rustup.rs) and the Visual Studio C++ build tools:
 
 ```bash
-npm install
-npm start          # run in development
-npm run dist       # build the installer into dist/
+cargo test -p soundcloud-desktop --locked
+cargo build --release -p soundcloud-desktop --locked   # target/release/soundcloud-desktop.exe
 ```
 
-`npm run icons` regenerates `assets/icon.ico` and the thumbnail button images.
-
-Releases are also built automatically by GitHub Actions when a `v*` tag is pushed (see `.github/workflows/build.yml`).
+- `app/` is the Rust code, `ui/` the mini player, menu and settings pages, `inject/` the script that talks to the SoundCloud page.
+- `installer/installer.nsi` is the installer (NSIS), `tools/smoke/` the install, run, update and uninstall tests that every release passes.
+- Pushing a `v2.x.y` tag builds and publishes a release.
+- The last Electron version is under the `v1.0.11` tag.
 
 ## Privacy / Приватность
 
-This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. It only loads soundcloud.com (and the sign-in pages you choose); what SoundCloud collects is covered by the [SoundCloud privacy policy](https://soundcloud.com/pages/privacy). Settings are stored locally in `%APPDATA%\SoundCloud Desktop`, your session and cache in `%LOCALAPPDATA%\com.github.soundcloud-desktop`.
+The program has no accounts, analytics or servers of its own. It connects to:
 
-Программа ничего не отправляет никуда, кроме самого soundcloud.com и выбранной вами страницы входа. Всё хранится только на вашем компьютере: настройки в `%APPDATA%\SoundCloud Desktop`, вход и кэш в `%LOCALAPPDATA%\com.github.soundcloud-desktop`.
+- soundcloud.com and the sign-in pages you choose. What SoundCloud collects is covered by the [SoundCloud privacy policy](https://soundcloud.com/pages/privacy). Doubleclick ad frames on the page are not loaded.
+- github.com once a day to check for a new version, and to download it when you press "Update". Can be turned off in the settings.
+- Discord on your computer, if it is running: the track, artist, artwork and link go into your Discord status. Can be turned off in the settings.
+
+Settings are stored in `%APPDATA%\SoundCloud Desktop`, your session, cache and log in `%LOCALAPPDATA%\com.github.soundcloud-desktop`.
+
+У программы нет своих аккаунтов, аналитики и серверов. Она соединяется только с:
+
+- soundcloud.com и выбранной вами страницей входа. Рекламные фреймы Doubleclick на странице не загружаются.
+- github.com раз в сутки, чтобы проверить новую версию, и чтобы скачать её, когда вы нажмёте «Обновить». Проверку можно выключить в настройках.
+- Discord на вашем компьютере, если он запущен: трек, исполнитель, обложка и ссылка попадают в ваш статус. Можно выключить в настройках.
+
+Настройки лежат в `%APPDATA%\SoundCloud Desktop`, вход, кэш и журнал — в `%LOCALAPPDATA%\com.github.soundcloud-desktop`.
 
 ## Uninstall / Удаление
 

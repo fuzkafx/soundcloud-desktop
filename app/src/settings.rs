@@ -1,4 +1,4 @@
-//! Настройки в %APPDATA%\SoundCloud Desktop\settings.json — тот же файл и формат, что у Electron-версии (src/settings.js).
+//! Настройки в %APPDATA%\SoundCloud Desktop\settings.json — тот же файл и формат, что у Electron-версии.
 //! Неизвестные ключи из файла сохраняются, чтобы откат на старую версию ничего не терял.
 
 use std::{
@@ -205,7 +205,7 @@ impl Store {
     }
 }
 
-/// auto → по языку системы (ru для ru/be/uk/kk), как resolveLang в src/i18n.js.
+/// auto → по языку системы (ru для ru/be/uk/kk).
 pub fn resolve_lang(setting: &str, system_locale: &str) -> &'static str {
     match setting {
         "ru" => "ru",
