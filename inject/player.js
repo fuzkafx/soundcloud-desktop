@@ -57,8 +57,9 @@
       shuffle: !!(sh && sh.classList.contains('m-shuffling')),
       repeat: /m-one/.test(rpCls) ? 'one' : /m-all/.test(rpCls) ? 'all' : 'none',
       hasExtra: !!(sh && rp),
-      // сайт открывается и без сети (из кэша), поэтому об обрыве говорит только сам браузер
-      online: navigator.onLine,
+      // сайт открывается и без сети (из кэша), поэтому об обрыве говорит сам браузер. Если Wi-Fi есть, а интернета
+      // за ним нет, браузер этого не видит, но сайт показывает свою заглушку с кнопкой Reload
+      online: navigator.onLine && !q('#app button.reload-button'),
     };
   }
 
