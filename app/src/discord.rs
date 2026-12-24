@@ -5,11 +5,18 @@
 use std::{
     fs::{File, OpenOptions},
     io::{self, Read, Write},
-    sync::{Mutex, mpsc},
+    os::windows::io::AsRawHandle,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::{Value, json};
+use tauri::AppHandle;
+use windows::Win32::{Foundation::HANDLE, System::Pipes::PeekNamedPipe};
 
 use crate::log;
 
@@ -18,6 +25,15 @@ const ICON_URL: &str = "https://raw.githubusercontent.com/fuzkafx/soundcloud-des
 const RETRY: Duration = Duration::from_secs(20);
 /// Статус повторяется и без изменений: иначе перезапуск Discord не заметить до смены трека.
 const RESEND: Duration = Duration::from_secs(30);
+/// Сколько ждать ответа: зависший Discord не должен навсегда занять поток.
+const ANSWER: Duration = Duration::from_secs(5);
+
+static CONNECTED: AtomicBool = AtomicBool::new(false);
+
+/// Есть ли связь с Discord (для страницы настроек).
+pub fn connected() -> bool {
+    CONNECTED.load(Ordering::Relaxed)
+}
 
 enum Msg {
     Enable(bool),
@@ -35,12 +51,12 @@ fn send(m: Msg) {
     }
 }
 
-pub fn start(enabled: bool, label: String) {
+pub fn start(app: AppHandle, enabled: bool, label: String) {
     let (tx, rx) = mpsc::channel();
     if let Ok(mut t) = TX.lock() {
         *t = Some(tx);
     }
-    std::thread::spawn(move || worker(rx, enabled, label));
+    std::thread::spawn(move || worker(app, rx, enabled, label));
 }
 
 pub fn set_enabled(on: bool) {
@@ -86,16 +102,36 @@ impl Conn {
         self.pipe.write_all(&buf)
     }
 
+    /// Прочитать ровно столько байт, но не ждать дольше ANSWER.
+    fn fill(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        let end = Instant::now() + ANSWER;
+        let mut got = 0;
+        while got < buf.len() {
+            let mut ready = 0u32;
+            unsafe { PeekNamedPipe(HANDLE(self.pipe.as_raw_handle()), None, 0, None, Some(&mut ready), None)? };
+            let n = (ready as usize).min(buf.len() - got);
+            if n > 0 {
+                self.pipe.read_exact(&mut buf[got..got + n])?;
+                got += n;
+            } else if Instant::now() >= end {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "no answer"));
+            } else {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        Ok(())
+    }
+
     fn read(&mut self) -> io::Result<(u32, Value)> {
         let mut head = [0u8; 8];
-        self.pipe.read_exact(&mut head)?;
+        self.fill(&mut head)?;
         let op = u32::from_le_bytes([head[0], head[1], head[2], head[3]]);
         let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
         if len > 1 << 20 {
             return Err(io::Error::other("frame too large"));
         }
         let mut body = vec![0u8; len];
-        self.pipe.read_exact(&mut body)?;
+        self.fill(&mut body)?;
         Ok((op, serde_json::from_slice(&body).unwrap_or(Value::Null)))
     }
 
@@ -240,7 +276,7 @@ fn push(c: &mut Conn, s: &Value, label: &str, sent: &mut Sent) -> io::Result<()>
     Ok(())
 }
 
-fn worker(rx: mpsc::Receiver<Msg>, mut enabled: bool, mut label: String) {
+fn worker(app: AppHandle, rx: mpsc::Receiver<Msg>, mut enabled: bool, mut label: String) {
     let mut conn: Option<Conn> = None;
     let mut next_try = Instant::now();
     let mut state = Value::Null;
@@ -274,6 +310,9 @@ fn worker(rx: mpsc::Receiver<Msg>, mut enabled: bool, mut label: String) {
                 }
                 Msg::Enable(_) => {}
             }
+        }
+        if CONNECTED.swap(conn.is_some(), Ordering::Relaxed) != conn.is_some() {
+            crate::settings_changed(&app);
         }
         if !enabled {
             continue;

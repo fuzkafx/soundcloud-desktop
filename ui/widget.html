@@ -409,14 +409,22 @@
   $('vbar').onmousedown = (e) => { dragging = true; setVol(volFromEvent(e)); };
   window.addEventListener('mousemove', (e) => { if (dragging) setVol(volFromEvent(e)); });
   window.addEventListener('mouseup', () => (dragging = false));
-  // Колесо над мини-плеером — громкость. Тачпад и «плавные» колёса шлют много мелких событий,
-  // поэтому копим прокрутку и меняем громкость на одно деление за каждый «щелчок» колеса.
+  // Колесо над мини-плеером — громкость: один щелчок — одно деление (у обычного колеса wheelDeltaY кратен 120).
+  // Тачпад и «плавные» колёса шлют много мелких событий: их копим, 100 пикселей — одно деление.
   let wheelAcc = 0;
   document.addEventListener('wheel', (e) => {
-    wheelAcc += e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
-    const steps = Math.trunc(wheelAcc / 80);
+    let steps;
+    if (e.wheelDeltaY && e.wheelDeltaY % 120 === 0) {
+      steps = -e.wheelDeltaY / 120;
+      wheelAcc = 0;
+    } else {
+      const d = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
+      if (d * wheelAcc < 0) wheelAcc = 0; // сменили направление
+      wheelAcc += d;
+      steps = Math.trunc(wheelAcc / 100);
+      wheelAcc -= steps * 100;
+    }
     if (!steps) return;
-    wheelAcc -= steps * 80;
     setVol(curVol() - steps * 10);
     showPop(1200);
   }, { passive: true });

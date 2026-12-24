@@ -10,30 +10,18 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
-use crate::log;
-
-#[derive(Clone, Copy, Debug)]
-pub enum Act {
-    Open,
-    Settings,
-    ToggleOnTop,
-    ToggleLock,
-    ToggleSize,
-    HideWidget,
-    ShowWidget,
-    PlayPause,
-    Next,
-    Prev,
-    ResetWidgetPos,
-    Update,
-    Quit,
-}
+use crate::{log, menus::Act, win32};
 
 pub enum Item {
-    Action(String, Act),
-    Check(String, bool, Act),
+    /// `hint` — приглушённая подпись справа: горячая клавиша или состояние
+    Action { label: String, act: Act, hint: String },
+    Check { label: String, on: bool, act: Act, hint: String },
+    /// открывает другую страницу этого же меню
+    Page { label: String, act: Act, hint: String },
+    /// возвращает на предыдущую страницу
+    Back { label: String, act: Act },
     Header(String),
     Separator,
 }
@@ -45,6 +33,8 @@ static PAYLOAD: Mutex<Option<Value>> = Mutex::new(None);
 static ANCHOR: Mutex<Option<PhysicalPosition<f64>>> = Mutex::new(None);
 static SHOWN_AT: Mutex<Option<Instant>> = Mutex::new(None);
 static LAST_SIZE: Mutex<(f64, f64)> = Mutex::new((252.0, 300.0));
+/// Тема и цвет меню.
+static LOOK: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
 static OPEN: AtomicBool = AtomicBool::new(false);
 static SIZED: AtomicBool = AtomicBool::new(false);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -83,37 +73,52 @@ fn shown_for() -> Duration {
     SHOWN_AT.lock().ok().and_then(|s| s.map(|t| t.elapsed())).unwrap_or(Duration::ZERO)
 }
 
+/// Показать меню у курсора.
 pub fn show(app: &AppHandle, items: Vec<Item>, theme: &str, accent: &str) {
     if app.get_webview_window(LABEL).is_none() {
         log("menu window missing");
         return;
     }
+    if let Ok(mut anchor) = ANCHOR.lock() {
+        *anchor = app.cursor_position().ok();
+    }
+    if let Ok(mut l) = LOOK.lock() {
+        *l = (if theme == "light" { "light" } else { "dark" }.to_string(), accent.to_string());
+    }
+    render(app, items, false);
+}
+
+/// Отдать пункты странице меню. `page` — меню уже открыто и меняет страницу.
+fn render(app: &AppHandle, items: Vec<Item>, page: bool) {
     let mut actions = Vec::new();
     let list: Vec<Value> = items
         .into_iter()
         .enumerate()
         .map(|(id, it)| {
-            let (label, kind, checked, act) = match it {
-                Item::Action(l, a) => (l, "", false, Some(a)),
-                Item::Check(l, c, a) => (l, "checkbox", c, Some(a)),
-                Item::Header(l) => (l, "header", false, None),
-                Item::Separator => (String::new(), "separator", false, None),
+            let (label, kind, checked, act, hint) = match it {
+                Item::Action { label, act, hint } => (label, "", false, Some(act), hint),
+                Item::Check { label, on, act, hint } => (label, "checkbox", on, Some(act), hint),
+                Item::Page { label, act, hint } => (label, "page", false, Some(act), hint),
+                Item::Back { label, act } => (label, "back", false, Some(act), String::new()),
+                Item::Header(label) => (label, "header", false, None, String::new()),
+                Item::Separator => (String::new(), "separator", false, None, String::new()),
             };
             actions.push(act);
-            json!({ "id": id, "label": label, "type": kind, "checked": checked })
+            json!({ "id": id, "label": label, "type": kind, "checked": checked, "hint": hint })
         })
         .collect();
     if let Ok(mut a) = ACTIONS.lock() {
         *a = actions;
     }
-    if let Ok(mut anchor) = ANCHOR.lock() {
-        *anchor = app.cursor_position().ok();
-    }
-    let payload = json!({ "items": list, "theme": if theme == "light" { "light" } else { "dark" }, "accent": accent });
+    let (theme, accent) = LOOK.lock().map(|l| l.clone()).unwrap_or_default();
+    let payload = json!({ "items": list, "theme": theme, "accent": accent, "page": page });
     if let Ok(mut p) = PAYLOAD.lock() {
         *p = Some(payload.clone());
     }
     SIZED.store(false, Ordering::SeqCst);
+    if let Some(w) = app.get_webview_window(LABEL) {
+        crate::webview_tuning::set_visible(&w, true);
+    }
     let _ = app.emit_to(LABEL, "menu:show", payload);
 
     // запасной вариант: если страница не сообщила размер, показываем с прошлым размером
@@ -166,67 +171,71 @@ fn place(app: &AppHandle, w: f64, h: f64) {
     }
     let x = x.max(left);
     let y = y.max(top);
-    let _ = win.set_size(PhysicalSize::new(pw.round() as u32, ph.round() as u32));
-    let _ = win.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
+    let Some(hwnd) = crate::hwnd_of(&win) else { return };
+    let r = [x.round() as i32, y.round() as i32, pw.round() as i32, ph.round() as i32];
+    // дважды: переехав на экран с другим масштабом, окно само меняет себе размер
+    win32::set_rect(hwnd, r);
+    win32::set_rect(hwnd, r);
+    if OPEN.swap(true, Ordering::SeqCst) {
+        return; // сменилась страница уже открытого меню
+    }
     if let Ok(mut s) = SHOWN_AT.lock() {
         *s = Some(Instant::now());
     }
     let _ = win.show();
     let _ = win.set_focus();
-    #[cfg(windows)]
-    if let Some(hwnd) = crate::hwnd_of(&win) {
-        crate::win32::force_foreground(hwnd);
-    }
-    if !OPEN.swap(true, Ordering::SeqCst) {
-        watch_outside_clicks(app.clone());
-    }
+    win32::force_foreground(hwnd);
+    watch_outside_clicks(app.clone(), hwnd);
 }
 
-/// Если Windows так и не дала меню фокус, закрываем его по клику мимо.
-fn watch_outside_clicks(app: AppHandle) {
+/// Закрыть меню по клику мимо, даже если Windows так и не дала ему фокус.
+fn watch_outside_clicks(app: AppHandle, hwnd: isize) {
     std::thread::spawn(move || {
-        let mut was_down = true; // кнопка, открывшая меню, может быть ещё зажата
+        win32::mouse_clicked(); // кнопка, открывшая меню, не в счёт
+        let mut was_down = true;
+        let mut checked_focus = false;
         while OPEN.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(40));
-            #[cfg(windows)]
-            {
-                let down = crate::win32::mouse_down();
-                if down && !was_down && shown_for() > Duration::from_millis(300) {
-                    let outside = match (app.get_webview_window(LABEL), app.cursor_position()) {
-                        (Some(w), Ok(p)) => match (w.outer_position(), w.outer_size()) {
-                            (Ok(pos), Ok(size)) => {
-                                p.x < pos.x as f64 || p.y < pos.y as f64 || p.x >= (pos.x + size.width as i32) as f64 || p.y >= (pos.y + size.height as i32) as f64
-                            }
-                            _ => false,
-                        },
-                        _ => false,
-                    };
-                    if outside {
-                        let a = app.clone();
-                        let _ = app.run_on_main_thread(move || close(&a));
-                    }
+            // фокус, потерянный в первые мгновения, меню не закрывает — тогда просим его ещё раз
+            if !checked_focus && shown_for() > Duration::from_millis(400) {
+                checked_focus = true;
+                if win32::foreground().0 != hwnd {
+                    win32::force_foreground(hwnd);
                 }
-                was_down = down;
             }
+            let down = win32::mouse_clicked();
+            if down && !was_down && shown_for() > Duration::from_millis(150) {
+                let outside = match (win32::rect(hwnd), app.cursor_position()) {
+                    (Some([x, y, w, h]), Ok(p)) => {
+                        p.x < x as f64 || p.y < y as f64 || p.x >= (x + w) as f64 || p.y >= (y + h) as f64
+                    }
+                    _ => false,
+                };
+                if outside {
+                    let a = app.clone();
+                    let _ = app.run_on_main_thread(move || close(&a));
+                }
+            }
+            was_down = down;
         }
     });
 }
 
 pub fn close(app: &AppHandle) {
     OPEN.store(false, Ordering::SeqCst);
-    if let Some(w) = app.get_webview_window(LABEL)
-        && w.is_visible().unwrap_or(false)
-    {
+    if let Some(w) = app.get_webview_window(LABEL) {
         let _ = w.hide();
+        crate::webview_tuning::set_visible(&w, false);
     }
 }
 
 pub fn pick(app: &AppHandle, id: usize) {
-    let act = ACTIONS.lock().ok().and_then(|a| a.get(id).copied().flatten());
-    close(app);
-    if let Some(act) = act {
-        log(&format!("menu pick: {act:?}"));
-        let a = app.clone();
-        let _ = app.run_on_main_thread(move || crate::menu_action(&a, act));
+    let Some(act) = ACTIONS.lock().ok().and_then(|a| a.get(id).copied().flatten()) else { return };
+    if let Some(items) = act.next_page() {
+        return render(app, items, true);
     }
+    close(app);
+    log(&format!("menu pick: {act:?}"));
+    let a = app.clone();
+    let _ = app.run_on_main_thread(move || crate::menus::menu_action(&a, act));
 }

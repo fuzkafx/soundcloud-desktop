@@ -1,7 +1,14 @@
 //! Глобальные горячие клавиши (applyHotkeys в Electron-версии).
 //! Сочетания в settings.json — в формате Electron: "Ctrl+Alt+P", "Ctrl+Shift+Alt+M", "Ctrl+Alt+Right".
 
-use std::{str::FromStr, sync::Mutex};
+use std::{
+    str::FromStr,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 use serde_json::Value;
 use tauri::{AppHandle, Wry, plugin::TauriPlugin};
@@ -9,26 +16,55 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 
 use crate::log;
 
-pub const ACTIONS: [&str; 6] = ["playPause", "next", "prev", "volUp", "volDown", "mute"];
+pub const ACTIONS: [&str; 8] = ["playPause", "next", "prev", "like", "volUp", "volDown", "mute", "widget"];
 
 /// Зарегистрированные сочетания: id сочетания → действие.
 static BOUND: Mutex<Vec<(u32, &'static str)>> = Mutex::new(Vec::new());
-/// Действия, чьи сочетания заняты другой программой (показываются в настройках).
+/// Действия, чьи сочетания заняты другой программой или раскладкой клавиатуры (показываются в настройках).
 static FAILED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+/// Номер нажатия: пока он не изменился, клавишу громкости держат и громкость меняется дальше.
+static HOLD: AtomicU64 = AtomicU64::new(0);
 
 pub fn plugin() -> TauriPlugin<Wry> {
     tauri_plugin_global_shortcut::Builder::new()
         .with_handler(|app, shortcut, event| {
+            let id = shortcut.id();
+            let act = BOUND.lock().ok().and_then(|b| b.iter().find(|(i, _)| *i == id).map(|(_, a)| *a));
+            let hold = HOLD.fetch_add(1, Ordering::SeqCst) + 1;
             if event.state() != ShortcutState::Pressed {
                 return;
             }
-            let id = shortcut.id();
-            let act = BOUND.lock().ok().and_then(|b| b.iter().find(|(i, _)| *i == id).map(|(_, a)| *a));
-            if let Some(act) = act {
-                crate::hotkey_action(app, act);
+            let Some(act) = act else { return };
+            crate::hotkey_action(app, act);
+            if act == "volUp" || act == "volDown" {
+                repeat(app.clone(), act, hold);
             }
         })
         .build()
+}
+
+/// Windows повторяет глобальное сочетание только при новом нажатии, а громкость удобно менять удержанием.
+fn repeat(app: AppHandle, act: &'static str, hold: u64) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        // от края до края — десять шагов, больше двадцати повторов не бывает нужно
+        for _ in 0..20 {
+            if HOLD.load(Ordering::SeqCst) != hold {
+                return;
+            }
+            crate::hotkey_action(&app, act);
+            std::thread::sleep(Duration::from_millis(120));
+        }
+    });
+}
+
+/// Сочетание Ctrl+Alt+буква — это AltGr+буква: на польской раскладке Ctrl+Alt+L печатает «ł». Если отдать его
+/// программе, буква перестанет набираться везде. Проверяем все раскладки, включённые у пользователя.
+fn types_character(accel: &str) -> bool {
+    let mut parts: Vec<&str> = accel.split('+').map(str::trim).collect();
+    let Some(key) = parts.pop() else { return false };
+    let has = |m: &str| parts.iter().any(|p| p.eq_ignore_ascii_case(m));
+    key.len() == 1 && has("ctrl") && has("alt") && crate::win32::alt_gr_types(key.as_bytes()[0].to_ascii_uppercase(), has("shift"))
 }
 
 /// Имя клавиши из Electron Accelerator → имя кода клавиши (W3C UI Events code).
@@ -107,6 +143,12 @@ pub fn apply(app: &AppHandle, enabled: bool, keys: &Value) {
                 failed.push(act);
                 continue;
             };
+            // своё, записанное руками сочетание регистрируем всегда; стандартное для новых действий — если не мешает печатать
+            if matches!(act, "like" | "widget") && defaults[act] == *accel && types_character(accel) {
+                log(&format!("hotkey {act} ({accel}) types a character on this keyboard layout, not registered"));
+                failed.push(act);
+                continue;
+            }
             let id = sc.id();
             match app.global_shortcut().register(sc) {
                 Ok(()) => bound.push((id, act)),
@@ -123,6 +165,24 @@ pub fn apply(app: &AppHandle, enabled: bool, keys: &Value) {
     if let Ok(mut f) = FAILED.lock() {
         *f = failed;
     }
+}
+
+/// Подсказка для меню: действующее сочетание этого действия, «Ctrl+Alt+→»; пусто — клавиши нет или она занята.
+pub fn hint(act: &str) -> String {
+    let bound = BOUND.lock().is_ok_and(|b| b.iter().any(|(_, a)| *a == act));
+    if !bound {
+        return String::new();
+    }
+    let keys = crate::store().get("hotkeys");
+    let accel = keys[act].as_str().unwrap_or("");
+    let parts = accel.split('+').map(|p| match p.trim() {
+        "Up" => "↑",
+        "Down" => "↓",
+        "Left" => "←",
+        "Right" => "→",
+        p => p,
+    });
+    parts.collect::<Vec<_>>().join("+")
 }
 
 pub fn failed() -> Vec<&'static str> {

@@ -10,6 +10,7 @@
     "allow-menu-cmd",
     "allow-settings-get",
     "allow-settings-set",
-    "allow-settings-action"
+    "allow-settings-action",
+    "allow-wallpaper"
   ]
 }

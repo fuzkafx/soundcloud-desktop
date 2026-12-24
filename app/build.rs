@@ -9,6 +9,7 @@ fn main() {
         "settings_get",
         "settings_set",
         "settings_action",
+        "wallpaper",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest)).expect("tauri-build failed");
 }

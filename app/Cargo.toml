@@ -1,6 +1,6 @@
 [package]
 name = "soundcloud-desktop"
-version = "2.4.0"
+version = "2.5.0"
 description = "Unofficial desktop client for SoundCloud with a mini player widget"
 authors = ["fuzkafx"]
 license = "MIT"
@@ -22,15 +22,23 @@ url = "2"
 webview2-com = "0.39"
 winreg = "0.55"
 windows = { version = "0.62", features = [
+  "Foundation",
+  "Media",
+  "Storage_Streams",
   "Win32_Foundation",
   "Win32_Globalization",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
+  "Win32_Security_Cryptography",
   "Win32_Storage_EnhancedStorage",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
+  "Win32_System_DataExchange",
+  "Win32_System_Memory",
+  "Win32_System_Pipes",
   "Win32_System_Variant",
+  "Win32_System_WinRT",
   "Win32_UI_Shell",
   "Win32_UI_Shell_Common",
   "Win32_UI_Shell_PropertiesSystem",

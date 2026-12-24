@@ -109,8 +109,13 @@
       let s = readState();
       if (s.muted && volTarget > 0) { click('.volume__button'); await sleep(40); s = readState(); }
       for (let guard = 0; guard < 24 && s.volume !== volTarget; guard++) {
+        // сайт меняет громкость шагами по 10. Если её поставили ползунком сайта (скажем, 34), ровно в цель
+        // не попасть: останавливаемся на ближайшем шаге, иначе громкость качалась 34 → 44 → 34 и не менялась
         const diff = volTarget - s.volume;
-        volumeSteps(Math.sign(diff) * Math.max(1, Math.round(Math.abs(diff) / 10)));
+        const edge = volTarget === 0 || volTarget === 100 ? Math.sign(diff) : 0;
+        const steps = Math.round(diff / 10) || edge;
+        if (!steps) break;
+        volumeSteps(steps);
         await sleep(40);
         const a = readState();
         if (a.volume === s.volume) break; // упёрлись в 0 или 100
