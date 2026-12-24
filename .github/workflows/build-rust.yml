@@ -90,6 +90,7 @@ jobs:
           node-version: 22
 
       - name: Install, run and uninstall test
+        timeout-minutes: 12
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

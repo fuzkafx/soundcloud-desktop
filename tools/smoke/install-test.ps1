@@ -69,7 +69,10 @@ Check 'reinstall keeps the program' (Test-Path "$dir\SoundCloud.exe")
 # файл программы занят: обновление не проходит, но прежняя программа остаётся и запускается снова
 $before = (Get-FileHash "$dir\SoundCloud.exe").Hash
 $lock = [IO.File]::Open("$dir\SoundCloud.exe", 'Open', 'Read', 'Read')
-$s = Start-Process $Setup -ArgumentList '/S', '/RUN', '/HIDDEN' -Wait -PassThru
+# не -Wait: он ждёт и программу, которую запустил установщик
+$s = Start-Process $Setup -ArgumentList '/S', '/RUN', '/HIDDEN' -PassThru
+$null = $s.Handle # иначе ExitCode останется пустым
+Check 'a failed update ends by itself' ($s.WaitForExit(60000))
 "installer with a locked file: exit code $($s.ExitCode)"
 Check 'a failed update reports an error' ($s.ExitCode -ne 0)
 Check 'a failed update keeps the old program' ((Get-FileHash "$dir\SoundCloud.exe").Hash -eq $before)
