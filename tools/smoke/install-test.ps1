@@ -35,6 +35,12 @@ if ($OldSetup) {
   Set-Content "$updater\installer.exe" 'old 1.x installer copy'
 }
 
+# чужая программа с таким же названием: наш установщик и деинсталлятор её не трогают
+$foreign = "$uninstall\1d3752b9-0555-5cfd-ac51-957cbadc34ef"
+New-Item -Force $foreign | Out-Null
+Set-ItemProperty $foreign DisplayName 'SoundCloud Desktop 1.4.0'
+Set-ItemProperty $foreign UninstallString "cmd /c echo x> `"$env:TEMP\foreign-removed.txt`""
+
 $t = [Diagnostics.Stopwatch]::StartNew()
 Start-Process $Setup -ArgumentList '/S' -Wait
 "installer took $([int]$t.Elapsed.TotalSeconds) s"
@@ -45,7 +51,7 @@ Check "registry version $Version" ((Get-ItemProperty "$uninstall\SoundCloudDeskt
 Check 'Start menu shortcut' (Test-Path $shortcut)
 Check 'no desktop shortcut' (-not (Test-Path "$env:USERPROFILE\Desktop\SoundCloud.lnk"))
 if ($OldSetup) {
-  Check '1.x removed from the program list' ($null -eq (& $old1x))
+  Check '1.x removed from the program list' ($null -eq (& $old1x | Where-Object PSChildName -ne (Split-Path $foreign -Leaf)))
   Check '1.x updater cache removed' (-not (Test-Path $updater))
   Check "1.x folder removed ($oldDir)" (-not (Test-Path $oldDir))
 }
@@ -57,7 +63,22 @@ if ($OldSetup) {
 Start-Process $Setup -ArgumentList '/S' -Wait
 Check 'reinstall keeps the program' (Test-Path "$dir\SoundCloud.exe")
 
+# файл программы занят: обновление не проходит, но прежняя программа остаётся и запускается снова
+$before = (Get-FileHash "$dir\SoundCloud.exe").Hash
+$lock = [IO.File]::Open("$dir\SoundCloud.exe", 'Open', 'Read', 'Read')
+$s = Start-Process $Setup -ArgumentList '/S', '/RUN', '/HIDDEN' -Wait -PassThru
+"installer with a locked file: exit code $($s.ExitCode)"
+Check 'a failed update reports an error' ($s.ExitCode -ne 0)
+Check 'a failed update keeps the old program' ((Get-FileHash "$dir\SoundCloud.exe").Hash -eq $before)
+Check 'a failed update leaves no files' (-not (Test-Path "$dir\SoundCloud.exe.new"))
+$end = (Get-Date).AddSeconds(20)
+while (-not (Get-Process SoundCloud -ErrorAction SilentlyContinue) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }
+Check 'a failed update starts the old program again' ($null -ne (Get-Process SoundCloud -ErrorAction SilentlyContinue))
+$lock.Close()
+Start-Sleep 3
+
 Start-Process "$dir\uninstall.exe" -ArgumentList '/S', "_?=$dir" -Wait
+Check 'a program with the same name is untouched' ((Test-Path $foreign) -and -not (Test-Path "$env:TEMP\foreign-removed.txt"))
 Check 'program removed' (-not (Test-Path "$dir\SoundCloud.exe"))
 Check 'registry entry removed' (-not (Test-Path "$uninstall\SoundCloudDesktop"))
 Check 'shortcut removed' (-not (Test-Path $shortcut))

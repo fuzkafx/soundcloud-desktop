@@ -423,12 +423,15 @@ Section "Install"
   !insertmacro CLOSE_APP
   ; 1.x в той же папке удаляем заранее, иначе её деинсталлятор сотрёт и новую программу
   Call OldFolder
-  ${If} $5 == $INSTDIR
+  StrCpy $R9 $5
+  ${If} $R9 == $INSTDIR
     Call RemoveElectron
   ${EndIf}
   Call PutProgram
   WriteUninstaller "$INSTDIR\uninstall.exe"
-  Call RemoveElectron
+  ${If} $R9 != $INSTDIR
+    Call RemoveElectron
+  ${EndIf}
   ${If} $OldLeft == 0
     Call CleanElectronProfile
     ; копия установщика 1.x для автообновления (больше 100 МБ)
